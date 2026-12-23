@@ -319,6 +319,7 @@ export interface components {
             readonly start_line: number;
             readonly end_line: number;
             readonly content: string;
+            readonly highlights: number[][];
         };
         Conversation: {
             /** Format: uuid */

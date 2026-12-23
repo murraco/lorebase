@@ -3,6 +3,7 @@
   [class.collapsed]="collapsed()"
   [class.narrow]="narrow()"
   [class.drawer-open]="drawerOpen()"
+  [class.has-cite-panel]="citationPanel.side()"
 >
   @if (narrow()) {
     <button
@@ -273,9 +274,10 @@
   </div>
 
   <div class="main">
-    <lorebase-metrics-bar />
     <router-outlet />
   </div>
+
+  <lorebase-citation-panel />
 </div>
 
 @if (showAddSourceModal()) {

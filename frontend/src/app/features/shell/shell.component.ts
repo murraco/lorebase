@@ -2,12 +2,13 @@ import { Component, computed, inject, OnDestroy, OnInit, signal } from '@angular
 import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 
 import { AuthService } from '../../core/auth/auth.service';
+import { CitationPanelService } from '../../core/citations/citation-panel.service';
 import { ConversationsService } from '../../core/conversations/conversations.service';
 import type { Conversation, Source } from '../../core/models';
 import { SourcesService } from '../../core/sources/sources.service';
 import { AddSourceModalComponent } from './add-source-modal.component';
+import { CitationPanelComponent } from './citation-panel.component';
 import { ConfirmDialogComponent } from './confirm-dialog.component';
-import { MetricsBarComponent } from './metrics-bar.component';
 import { SourceListComponent } from './source-list.component';
 import { ThemeService } from '../../core/theme/theme.service';
 import { SystemStatusModalComponent } from './system-status-modal.component';
@@ -27,8 +28,8 @@ const COLLAPSED_SECTIONS_KEY = 'lorebase.collapsedSections';
     RouterLink,
     RouterLinkActive,
     AddSourceModalComponent,
+    CitationPanelComponent,
     ConfirmDialogComponent,
-    MetricsBarComponent,
     SourceListComponent,
     SystemStatusModalComponent,
   ],
@@ -40,6 +41,7 @@ export class ShellComponent implements OnInit, OnDestroy {
   protected readonly sourcesService = inject(SourcesService);
   protected readonly conversationsService = inject(ConversationsService);
   protected readonly theme = inject(ThemeService);
+  protected readonly citationPanel = inject(CitationPanelService);
   private readonly router = inject(Router);
   private pollHandle?: ReturnType<typeof setInterval>;
 

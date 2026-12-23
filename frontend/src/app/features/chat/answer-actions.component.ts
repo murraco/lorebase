@@ -1,6 +1,7 @@
 import { Component, input, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 
+import { stripMarkers } from '../../core/citations/markers';
 import type { FeedbackRating } from '../../core/models';
 
 /** Split out of ChatPage, which had grown its own style budget past the
@@ -21,7 +22,8 @@ export class AnswerActionsComponent {
   readonly rating = input<FeedbackRating | null | undefined>(null);
   readonly comment = input<string | undefined>('');
   /** The raw markdown, not the rendered HTML — what you'd want back if
-   * you're pasting this answer into another note. */
+   * you're pasting this answer into another note. Its citation markers are
+   * dropped on copy: there they would point at nothing. */
   readonly content = input.required<string>();
 
   readonly rated = output<FeedbackRating>();
@@ -44,7 +46,7 @@ export class AnswerActionsComponent {
   }
 
   protected async copy(): Promise<void> {
-    await navigator.clipboard.writeText(this.content());
+    await navigator.clipboard.writeText(stripMarkers(this.content()));
     this.copied.set(true);
     clearTimeout(this.copiedTimeout);
     this.copiedTimeout = setTimeout(() => this.copied.set(false), 1500);

@@ -6,9 +6,25 @@ import { describe, expect, it, vi } from 'vitest';
 import { AuthService } from '../../core/auth/auth.service';
 import type { ChatDoneEvent, ChatEvent } from '../../core/chat/chat.service';
 import { ChatService } from '../../core/chat/chat.service';
+import { CitationPanelService } from '../../core/citations/citation-panel.service';
 import { ConversationsService } from '../../core/conversations/conversations.service';
 import type { Citation } from '../../core/models';
 import { ChatPage } from './chat.page';
+
+function citation(overrides: Partial<Citation> = {}): Citation {
+  return {
+    id: 'c1',
+    chunk: 'ch1',
+    path: 'note.md',
+    heading_path: '',
+    source_name: 'note.md',
+    start_line: 1,
+    end_line: 2,
+    content: 'the cited fragment',
+    highlights: [],
+    ...overrides,
+  };
+}
 
 function doneEvent(overrides: Partial<ChatDoneEvent> = {}): ChatDoneEvent {
   return {
@@ -65,22 +81,13 @@ async function setup(events: ChatEvent[]) {
 
 describe('ChatPage', () => {
   it('streams deltas into the assistant message and renders citation chips', async () => {
-    const citation: Citation = {
-      id: 'c1',
-      chunk: 'ch1',
-      path: 'note.md',
-      // Empty, not 'Section': the chip label falls back to `path` only
-      // when there's no heading, and this test wants that fallback.
-      heading_path: '',
-      source_name: 'note.md',
-      start_line: 1,
-      end_line: 2,
-      content: 'the cited fragment',
-    };
+    // Empty heading_path: the chip label falls back to `path` only when
+    // there's no heading, and this test wants that fallback.
+    const cited = citation();
     const { fixture, page } = await setup([
       { delta: 'Hello ' },
       { delta: 'world' },
-      doneEvent({ retrieved_count: 1, citations: [citation] }),
+      doneEvent({ retrieved_count: 1, citations: [cited] }),
     ]);
 
     page['question'] = 'What is this about?';
@@ -90,12 +97,151 @@ describe('ChatPage', () => {
     const el = fixture.nativeElement as HTMLElement;
     expect(el.textContent).toContain('Hello world');
     expect(el.textContent).toContain('note.md');
+    // The passage opens in the shell's panel, not inside the answer.
     expect(el.textContent).not.toContain('the cited fragment');
 
-    (el.querySelector('.source-chip') as HTMLButtonElement).click();
+    const chip = el.querySelector('.source-chip') as HTMLButtonElement;
+    chip.click();
     fixture.detectChanges();
 
-    expect(el.textContent).toContain('the cited fragment');
+    const panel = TestBed.inject(CitationPanelService);
+    expect(panel.open()).toMatchObject({ messageId: 'm1', number: 1, citation: cited });
+    expect(chip.classList.contains('open')).toBe(true);
+    expect(chip.getAttribute('aria-expanded')).toBe('true');
+
+    chip.click();
+    fixture.detectChanges();
+    expect(panel.open()).toBeNull();
+    fixture.destroy();
+  });
+
+  it('turns the markers in a streamed answer into buttons for its sources', async () => {
+    const sources = [
+      citation({ id: 'c1', heading_path: 'ADR 0001 > Decision' }),
+      citation({ id: 'c2', heading_path: 'ADR 0001 > Consequences' }),
+    ];
+    const { fixture, page } = await setup([
+      { delta: 'Vectors live in Postgres.[1] ' },
+      { delta: 'Nothing drifts.[1][2]' },
+      doneEvent({ retrieved_count: 5, citations: sources }),
+    ]);
+
+    page['question'] = 'Why pgvector?';
+    await page['send']();
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    const el = fixture.nativeElement as HTMLElement;
+    const markers = el.querySelectorAll<HTMLButtonElement>('.memo-prose button.cite-marker');
+    expect(Array.from(markers, (marker) => marker.textContent)).toEqual(['1', '1', '2']);
+    expect(Array.from(el.querySelectorAll('.chip-name'), (chip) => chip.textContent)).toEqual([
+      'ADR 0001 › Decision',
+      'ADR 0001 › Consequences',
+    ]);
+    // The section sits in its own part, so a long document title can give
+    // way without hiding what tells the chips apart.
+    expect(Array.from(el.querySelectorAll('.chip-section'), (part) => part.textContent)).toEqual([
+      'Decision',
+      'Consequences',
+    ]);
+    // Even a sliver of the shrink would cut the section with an ellipsis.
+    const section = el.querySelector('.chip-sep + .chip-section') as HTMLElement;
+    expect(getComputedStyle(section).flexShrink).toBe('0');
+
+    markers[2].click();
+    fixture.detectChanges();
+
+    const panel = TestBed.inject(CitationPanelService);
+    expect(panel.open()?.citation).toBe(sources[1]);
+    // The chip of the open citation shows it, whichever marker opened it.
+    expect(el.querySelectorAll('.source-chip')[1].classList.contains('open')).toBe(true);
+    panel.close(false);
+    fixture.destroy();
+  });
+
+  it('folds the answer row into a closed "Details" under the answer', async () => {
+    const { fixture, page } = await setup([
+      { delta: 'An answer.[1]' },
+      doneEvent({ retrieved_count: 5, latency_ms: 3870, cost: 0.0044, citations: [citation()] }),
+    ]);
+
+    page['question'] = 'question';
+    await page['send']();
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    const details = el.querySelector<HTMLDetailsElement>('.memo details.answer-details')!;
+    expect(details.open).toBe(false);
+    expect(details.querySelector('summary')?.textContent?.trim()).toBe('Details');
+    // After the answer's buttons, not above the prose.
+    expect(details.previousElementSibling?.tagName).toBe('LOREBASE-ANSWER-ACTIONS');
+    const row = Array.from(details.querySelectorAll('.memo-meta .k'), (k) => [
+      k.textContent?.trim(),
+      k.nextElementSibling?.textContent?.trim(),
+    ]);
+    expect(row).toEqual([
+      ['retrieved', '5'],
+      ['cited', '1'],
+      ['took', '3.87s'],
+      ['cost', '$0.0044'],
+    ]);
+    expect(el.querySelectorAll('.memo-meta')).toHaveLength(1);
+    fixture.destroy();
+  });
+
+  it('waits for the end of the stream before calling an answer unverified', async () => {
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => (finish = resolve));
+
+    async function* slowAsk(): AsyncGenerator<ChatEvent> {
+      yield { delta: 'Vectors live in Postgres.[1]' };
+      await gate;
+      yield doneEvent({ citations: [] });
+    }
+
+    await TestBed.configureTestingModule({
+      imports: [ChatPage],
+      providers: [
+        {
+          provide: AuthService,
+          useValue: { primaryWorkspace: () => ({ id: 'ws-1', name: 'Workspace' }) },
+        },
+        {
+          provide: ConversationsService,
+          useValue: {
+            create: vi.fn().mockResolvedValue({ id: 'conv-1' }),
+            refresh: vi.fn().mockResolvedValue(undefined),
+          },
+        },
+        { provide: ChatService, useValue: { ask: () => slowAsk() } },
+        ...routeProviders(),
+      ],
+    }).compileComponents();
+
+    const fixture = TestBed.createComponent(ChatPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const page = fixture.componentInstance;
+    page['question'] = 'question';
+    const sending = page['send']();
+    const el = fixture.nativeElement as HTMLElement;
+
+    let streamed = false;
+    for (let i = 0; i < 20 && !streamed; i++) {
+      await Promise.resolve();
+      fixture.detectChanges();
+      streamed = el.querySelector('.memo-prose .cite-marker.pending') !== null;
+    }
+    expect(streamed).toBe(true);
+    expect(el.querySelector('.ungrounded')).toBeNull();
+    expect(el.querySelector('.answer-details')).toBeNull();
+
+    finish();
+    await sending;
+    fixture.detectChanges();
+
+    expect(el.querySelector('.ungrounded')).not.toBeNull();
+    expect(el.querySelector('.answer-details')).not.toBeNull();
     fixture.destroy();
   });
 

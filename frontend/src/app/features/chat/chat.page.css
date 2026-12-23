@@ -357,20 +357,18 @@
 
 /* No box. A filled, bordered card around every answer was far louder
    than the thing it was separating — the boundary is carried by the
-   hairline above the question, the whitespace around it, and the mono
-   metadata row that sits between question and prose. Hairlines and air,
-   the way GitHub and Linear do it. */
+   hairline above the question and the whitespace around it. Hairlines and
+   air, the way GitHub and Linear do it. */
 .memo {
   padding: 0;
 }
 
-/* Provenance, in mono, above the prose. Uppercase keys, weighted values:
+/* Provenance, in mono, inside "Details". Uppercase keys, weighted values:
    the figures have to survive next to 18px serif. */
 .memo-meta {
   display: flex;
   flex-wrap: wrap;
   gap: 0 18px;
-  margin-bottom: 20px;
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
@@ -462,10 +460,35 @@
   font-weight: 500;
 }
 
+.source-chip.open .chip-n {
+  background: var(--evidence);
+  color: var(--surface-raised);
+}
+
 .chip-name {
+  display: flex;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.chip-lead,
+.chip-section {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+}
+
+.chip-sep {
+  flex: none;
+  white-space: pre;
+}
+
+/* Only the document title gives way: the section after it tells the chips
+   apart. Any share of the shrink, however thin, would cut it with an
+   ellipsis, so it keeps its width up to most of the chip. */
+.chip-sep + .chip-section {
+  flex-shrink: 0;
+  max-width: 70%;
 }
 
 .ungrounded {
@@ -474,76 +497,62 @@
   color: var(--danger);
 }
 
-/* Adjacent to the chip that opened it, in the same column as everything
-   else — no separate surface, no scrim, nothing to dismiss. */
-.passage {
-  margin: 10px 0 0;
-  border: 1px solid var(--border);
-  border-left: 2px solid var(--evidence);
-  border-radius: var(--radius-md);
-  background: var(--surface-raised);
-  overflow: hidden;
+.answer-details {
+  margin-top: 12px;
 }
 
-.passage figcaption {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 9px;
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--border);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.passage-n {
+.answer-details > summary {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  min-width: 17px;
-  height: 17px;
-  font-weight: 500;
-  border-radius: var(--radius-pill);
-  background: var(--evidence-soft);
-  color: var(--evidence-text);
-}
-
-.passage-path {
-  color: var(--text);
-  font-weight: 500;
-  overflow-wrap: anywhere;
-}
-
-.passage-close {
-  margin-left: auto;
-  border: none;
-  background: none;
-  padding: 0;
-  width: 18px;
-  height: 18px;
-  font-size: var(--text-md);
-  line-height: 1;
-  color: var(--text-faint);
+  gap: 6px;
+  padding: 3px 0;
+  list-style: none;
   cursor: pointer;
+  font: 400 var(--text-sm) / 1.4 var(--font-sans);
+  color: var(--text-muted);
 }
 
-.passage-close:hover {
+.answer-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.answer-details > summary:hover {
   color: var(--text);
 }
 
-/* No inner scroll: the thread is the only thing that scrolls here, the
-   same rule the corpus chunks follow. */
-.passage pre {
-  margin: 0;
-  padding: 11px;
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
-  line-height: 1.6;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  color: var(--text);
+.details-chevron {
+  width: 11px;
+  height: 11px;
+  flex-shrink: 0;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform 130ms ease;
+}
+
+.answer-details[open] .details-chevron {
+  transform: rotate(90deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .details-chevron {
+    transition: none;
+  }
+}
+
+.details-body {
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+/* The passage sheet covers the lower half of a phone: the thread gets as
+   much room at its foot, so the answer's last lines can still scroll above
+   it. */
+.chat.sheet-open .thread {
+  padding-bottom: 58vh;
 }
 
 /* Lives here, not in the global sheet: it belongs to this component's

@@ -345,3 +345,79 @@ body {
   border-left: 2px solid var(--border);
   color: var(--text-muted);
 }
+
+/* Citation markers inside an answer, and the cited passage. Global for the
+ * same reason as the Markdown rules above: both are built outside any
+ * component's template. The passage rules come after the Markdown ones so
+ * they win where both apply. */
+.cite-marker {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  margin: 0 2px 0 4px;
+  vertical-align: 1px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--evidence-soft);
+  color: var(--evidence-text);
+  font: 500 var(--text-xs) / 1 var(--font-mono);
+  cursor: pointer;
+  transition:
+    background var(--transition),
+    color var(--transition);
+}
+
+.cite-marker.pending {
+  cursor: default;
+}
+
+button.cite-marker:hover,
+.cite-marker.active {
+  background: var(--evidence);
+  color: var(--surface-raised);
+}
+
+.cite-marker:focus-visible {
+  border-radius: var(--radius-pill);
+}
+
+/* A number stays on the line of the word it follows. */
+.cite-anchor {
+  white-space: nowrap;
+}
+
+.cite-body {
+  padding: 14px 16px 18px;
+  font: 400 16px / 1.55 var(--font-serif);
+  color: var(--text);
+}
+
+.cite-body p,
+.cite-body ul {
+  margin: 0 0 0.6em;
+}
+
+.cite-body ul {
+  padding-left: 1.2em;
+}
+
+.cite-body li {
+  margin-bottom: 0.3em;
+}
+
+.cite-body mark {
+  color: inherit;
+  background: color-mix(in srgb, var(--evidence) 24%, transparent);
+  padding: 1px 0;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.cite-body .cite-link {
+  text-decoration: underline;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: 2px;
+}
