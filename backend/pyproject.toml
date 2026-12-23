@@ -1,7 +1,7 @@
 [project]
 name = "lorebase"
 version = "0.1.0"
-description = "Add your description here"
+description = "Self-hosted RAG over your notes, PDFs and GitHub repos, with answers that cite the exact passage"
 requires-python = ">=3.13"
 dependencies = [
     "anthropic>=0.121.0",
