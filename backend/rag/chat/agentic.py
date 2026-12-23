@@ -2,15 +2,14 @@ import time
 from typing import Any
 
 from django.conf import settings
-from django.db import transaction
 from opentelemetry import trace
 from opentelemetry.semconv._incubating.attributes import gen_ai_attributes as gen_ai
 
-from rag.chat.prompting import ANSWER_TOOL, build_context
-from rag.chat.service import _estimate_cost, _set_title_if_first_message
+from rag.chat.prompting import ANSWER_TOOL, Note, build_context
+from rag.chat.service import _estimate_cost, _set_title_if_first_message, save_answer
 from rag.llm.base import ToolSpec
 from rag.llm.factory import get_llm_provider
-from rag.models import Citation, Conversation, Message
+from rag.models import Conversation, Message
 from rag.retrieval.base import RetrievalResult
 from rag.retrieval.factory import get_retriever
 
@@ -51,11 +50,14 @@ AGENTIC_SYSTEM_PROMPT = (
     "never answer from general knowledge. You may call search_knowledge "
     "more than once, with a different query each time, if the first search "
     "doesn't find what you need -- for example a multi-part question may "
-    "need more than one search. Every claim in your final answer must be "
-    "grounded in notes you actually retrieved, and provide_answer's "
-    "cited_chunk_ids must only ever list note IDs you were actually shown. "
-    "If, after searching, the notes don't contain the answer, say so "
-    "honestly instead of guessing."
+    "need more than one search. Search results come as numbered notes, and "
+    "a note keeps its number across searches. Every claim in your final "
+    "answer must be grounded in notes you actually retrieved. Cite as you "
+    "write: right after each sentence that uses a note, put that note's "
+    "number in square brackets, like this: The index lives in Postgres.[2] "
+    "A sentence that draws on two notes gets both numbers: [2][4]. Only use "
+    "numbers of notes you were shown. If, after searching, the notes don't "
+    "contain the answer, say so honestly instead of guessing."
 )
 
 
@@ -63,13 +65,18 @@ def ask_agentic(conversation: Conversation, question: str) -> tuple[Message, lis
     """Same contract as rag.chat.service.ask_with_contexts (persists a
     Message, returns it with what was retrieved) but retrieval is a tool
     the model itself decides whether and how many times to call, instead
-    of a fixed pre-fetch step -- see docs/applied-ai-interview-prep.md,
-    section 10 (direct vs. agentic retrieval), for why this exists and how to
-    compare it against the direct pipeline. No query rewriting here: an
+    of a fixed pre-fetch step -- see docs/adr/0005-direct-over-agentic-retrieval.md
+    for why this exists and how it compares against the direct pipeline.
+    No query rewriting here: an
     agent that can already reformulate its own search query on a second
     call has no separate need for it on the first.
+
+    The stored latency, tokens and cost cover the whole turn (every model
+    call and every search), the same as the direct path, so the two
+    strategies can be compared on equal terms.
     """
     with _tracer.start_as_current_span("rag.ask_agentic") as turn_span:
+        start = time.monotonic()
         turn_span.set_attribute("lorebase.conversation_id", str(conversation.id))
 
         _set_title_if_first_message(conversation, question)
@@ -77,9 +84,11 @@ def ask_agentic(conversation: Conversation, question: str) -> tuple[Message, lis
 
         retriever = get_retriever()
         all_results: list[RetrievalResult] = []
-        chunks_by_id: dict[str, Any] = {}
-        provenance: dict[str, tuple[int, float]] = {}
-        seen_chunk_ids: set[str] = set()
+        # Numbered in the order chunks first turn up across searches, which
+        # is also their citation rank: the same "how the retriever ranked
+        # this" contract as the direct path.
+        notes: list[Note] = []
+        notes_by_chunk_id: dict[str, Note] = {}
         search_count = 0
         total_input_tokens = 0
         total_output_tokens = 0
@@ -90,7 +99,6 @@ def ask_agentic(conversation: Conversation, question: str) -> tuple[Message, lis
         # call on the same provider.
         messages: list[Any] = [{"role": "user", "content": question}]
 
-        start = time.monotonic()
         answer_output: dict[str, Any] | None = None
         for _iteration in range(_MAX_ITERATIONS):
             with _tracer.start_as_current_span("rag.agent_step") as step_span:
@@ -121,11 +129,12 @@ def ask_agentic(conversation: Conversation, question: str) -> tuple[Message, lis
             results = retriever.search(query, workspace_id=conversation.workspace_id, top_k=5)
             for result in results:
                 chunk_id = str(result.chunk.id)
-                if chunk_id not in seen_chunk_ids:
-                    seen_chunk_ids.add(chunk_id)
+                if chunk_id not in notes_by_chunk_id:
+                    note = Note(number=len(notes) + 1, chunk=result.chunk, score=result.score)
+                    notes.append(note)
+                    notes_by_chunk_id[chunk_id] = note
                     all_results.append(result)
-                    chunks_by_id[chunk_id] = result.chunk
-                    provenance[chunk_id] = (len(all_results), result.score)
+            shown = [notes_by_chunk_id[str(result.chunk.id)] for result in results]
             messages.append(
                 {
                     "role": "user",
@@ -133,7 +142,7 @@ def ask_agentic(conversation: Conversation, question: str) -> tuple[Message, lis
                         {
                             "type": "tool_result",
                             "tool_use_id": step.tool_use_id,
-                            "content": build_context(results) if results else "No results found.",
+                            "content": build_context(shown) if shown else "No results found.",
                         }
                     ],
                 }
@@ -158,34 +167,15 @@ def ask_agentic(conversation: Conversation, question: str) -> tuple[Message, lis
         cost = _estimate_cost(total_input_tokens, total_output_tokens)
         latency_ms = int((time.monotonic() - start) * 1000)
 
-        answer_text = str(answer_output.get("answer", ""))
-        claimed_chunk_ids = answer_output.get("cited_chunk_ids", [])
-        validated_chunk_ids = [
-            chunk_id for chunk_id in claimed_chunk_ids if chunk_id in chunks_by_id
-        ]
-        validated_chunk_ids.sort(key=lambda chunk_id: provenance[chunk_id][0])
-
-        with transaction.atomic():
-            message = Message.objects.create(
-                conversation=conversation,
-                role=Message.Role.ASSISTANT,
-                content=answer_text,
-                latency_ms=latency_ms,
-                input_tokens=total_input_tokens,
-                output_tokens=total_output_tokens,
-                cost=cost,
-                retrieved_count=len(all_results),
-            )
-            Citation.objects.bulk_create(
-                Citation(
-                    message=message,
-                    chunk=chunks_by_id[chunk_id],
-                    rank=provenance[chunk_id][0],
-                    score=provenance[chunk_id][1],
-                )
-                for chunk_id in validated_chunk_ids
-            )
+        message = save_answer(
+            conversation,
+            answer_output,
+            notes,
+            latency_ms=latency_ms,
+            input_tokens=total_input_tokens,
+            output_tokens=total_output_tokens,
+            cost=cost,
+        )
         turn_span.set_attribute("lorebase.retrieved_count", len(all_results))
-        turn_span.set_attribute("lorebase.citations_count", len(validated_chunk_ids))
         turn_span.set_attribute("lorebase.search_count", search_count)
         return message, all_results

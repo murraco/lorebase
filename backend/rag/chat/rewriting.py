@@ -1,3 +1,6 @@
+from dataclasses import dataclass
+
+from rag.chat.citations import strip_markers
 from rag.llm.factory import get_llm_provider
 from rag.models import Conversation
 
@@ -21,7 +24,17 @@ REWRITE_SYSTEM_PROMPT = (
 )
 
 
-def rewrite_query(conversation: Conversation, question: str) -> str:
+@dataclass
+class RewrittenQuery:
+    """The search query plus what the rewrite call itself consumed, so the
+    caller can count it in the turn's tokens and cost."""
+
+    text: str
+    input_tokens: int
+    output_tokens: int
+
+
+def rewrite_query(conversation: Conversation, question: str) -> RewrittenQuery:
     """Always makes one LLM call now, even for a conversation's first
     message — a deliberate cost trade-off. It used to skip entirely when
     there was no history (nothing to resolve pronouns against), but date
@@ -43,8 +56,9 @@ def rewrite_query(conversation: Conversation, question: str) -> str:
     though the system prompt said not to.
     """
     history = list(conversation.messages.order_by("created_at"))
+    # Citation markers point at an earlier turn's notes: noise for a rewrite.
     transcript = (
-        "\n".join(f"{message.role}: {message.content}" for message in history)
+        "\n".join(f"{message.role}: {strip_markers(message.content)}" for message in history)
         if history
         else "(no previous messages)"
     )
@@ -57,4 +71,8 @@ def rewrite_query(conversation: Conversation, question: str) -> str:
     result = get_llm_provider().chat(
         system=REWRITE_SYSTEM_PROMPT, messages=[{"role": "user", "content": prompt}]
     )
-    return result.text.strip()
+    return RewrittenQuery(
+        text=result.text.strip(),
+        input_tokens=result.input_tokens,
+        output_tokens=result.output_tokens,
+    )

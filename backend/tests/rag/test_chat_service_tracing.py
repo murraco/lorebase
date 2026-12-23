@@ -41,7 +41,7 @@ def test_ask_records_a_turn_span_with_a_nested_llm_call_span(otel_spans) -> None
 
     fake_llm = get_llm_provider()
     fake_llm.next_tool_result = ToolCallResult(
-        output={"answer": "An answer.", "cited_chunk_ids": [str(chunk.id)]},
+        output={"answer": "An answer.[1]"},
         input_tokens=100,
         output_tokens=20,
     )
@@ -80,7 +80,7 @@ def test_llm_call_span_has_no_cost_attribute_when_cost_is_not_configured(
 
     fake_llm = get_llm_provider()
     fake_llm.next_tool_result = ToolCallResult(
-        output={"answer": "An answer.", "cited_chunk_ids": []}, input_tokens=10, output_tokens=5
+        output={"answer": "An answer."}, input_tokens=10, output_tokens=5
     )
     with patch("rag.chat.service.get_retriever", return_value=_StubRetriever([])):
         ask(conversation, "A question with no configured cost.")

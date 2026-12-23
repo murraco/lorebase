@@ -38,7 +38,7 @@ def test_ask_command_creates_a_conversation_and_prints_citations() -> None:
 
     fake_llm = get_llm_provider()
     fake_llm.next_tool_result = ToolCallResult(
-        output={"answer": "the answer", "cited_chunk_ids": [str(chunk.id)]},
+        output={"answer": "The answer.[1]"},
         input_tokens=1,
         output_tokens=1,
     )
@@ -51,6 +51,6 @@ def test_ask_command_creates_a_conversation_and_prints_citations() -> None:
         call_command("ask", "some question", stdout=out)
 
     output = out.getvalue()
-    assert "the answer" in output
-    assert "notes/rag.md" in output
+    assert "The answer.[1]" in output
+    assert "[1] notes/rag.md (lines 1-4)" in output
     assert Conversation.objects.count() == 1

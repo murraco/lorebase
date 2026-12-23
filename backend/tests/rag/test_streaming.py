@@ -38,7 +38,7 @@ def test_stream_yields_the_answer_then_a_done_event_with_citations() -> None:
 
     fake_llm = get_llm_provider()
     fake_llm.next_tool_result = ToolCallResult(
-        output={"answer": "two words", "cited_chunk_ids": [str(chunk.id)]},
+        output={"answer": "Two words.[1]"},
         input_tokens=10,
         output_tokens=5,
     )
@@ -54,7 +54,7 @@ def test_stream_yields_the_answer_then_a_done_event_with_citations() -> None:
     *delta_events, done_event = events
 
     deltas = [json.loads(e.removeprefix("data: ").strip())["delta"] for e in delta_events]
-    assert "".join(deltas).strip() == "two words"
+    assert "".join(deltas).strip() == "Two words.[1]"
 
     done_payload = json.loads(done_event.removeprefix("data: ").strip())
     assert done_payload["done"] is True
@@ -62,6 +62,7 @@ def test_stream_yields_the_answer_then_a_done_event_with_citations() -> None:
     assert done_payload["citations"][0]["path"] == document.path
     assert done_payload["citations"][0]["start_line"] == 3
     assert done_payload["citations"][0]["end_line"] == 7
+    assert done_payload["citations"][0]["highlights"] == []
 
 
 def test_streamed_citations_match_the_api_serializer_fields() -> None:

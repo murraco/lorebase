@@ -1,12 +1,15 @@
 import time
+from collections.abc import Sequence
 from decimal import Decimal
+from typing import Any
 
 from django.conf import settings
 from django.db import transaction
 from opentelemetry import trace
 from opentelemetry.semconv._incubating.attributes import gen_ai_attributes as gen_ai
 
-from rag.chat.prompting import ANSWER_TOOL, SYSTEM_PROMPT, build_context
+from rag.chat.citations import find_markers, render_markers, supporting_spans
+from rag.chat.prompting import ANSWER_TOOL, SYSTEM_PROMPT, Note, build_context
 from rag.chat.rewriting import rewrite_query
 from rag.llm.factory import get_llm_provider
 from rag.models import Citation, Conversation, Message
@@ -42,11 +45,15 @@ def ask_with_contexts(
 
 
 def _ask(conversation: Conversation, question: str) -> tuple[Message, list[RetrievalResult]]:
-    """rewrite (if there's history) -> retrieve -> build a prompt out of
-    the *actually retrieved* chunks -> force a structured answer -> keep
-    only citations that were genuinely part of that context -> persist.
-    Nothing before "force a structured answer" touches the LLM except the
-    optional rewrite step.
+    """rewrite the question into a search query (always one LLM call) ->
+    retrieve -> build a prompt out of the *actually retrieved* chunks ->
+    force a structured answer -> keep only citations that were genuinely
+    part of that context -> persist. Nothing before "force a structured
+    answer" touches the LLM except the rewrite step.
+
+    The stored latency, tokens and cost cover the whole turn: the rewrite
+    call, retrieval and reranking, and the answer call. The agentic path
+    measures the same way, so the two can be compared.
 
     Worth being explicit about what this does NOT do: the answer call
     below is given only the retrieved context and the current question —
@@ -55,40 +62,36 @@ def _ask(conversation: Conversation, question: str) -> tuple[Message, list[Retri
     rewrite_query(), which does read the full history to resolve
     references before retrieval. That keeps cost and latency flat per
     turn regardless of conversation length, and keeps citation validation
-    trivially sound (chunks_by_id only ever holds this turn's context, so
-    an id carried over from an earlier turn can't validate). The cost is
-    that the assistant can't refer back to its own earlier answers.
+    trivially sound (the notes only ever hold this turn's context, so a
+    number carried over from an earlier turn can't point at an old chunk).
+    The cost is that the assistant can't refer back to its own earlier
+    answers.
     """
     with _tracer.start_as_current_span("rag.ask") as turn_span:
+        start = time.monotonic()
         turn_span.set_attribute("lorebase.conversation_id", str(conversation.id))
 
         _set_title_if_first_message(conversation, question)
         Message.objects.create(conversation=conversation, role=Message.Role.USER, content=question)
 
         with _tracer.start_as_current_span("rag.rewrite_query"):
-            search_query = rewrite_query(conversation, question)
+            rewritten = rewrite_query(conversation, question)
 
         # No span of its own here: get_retriever() returns a chain of
         # Retriever wrappers each already decorated with @traced_search
         # (rag/retrieval/tracing.py), so this one call already produces a
         # full nested span tree for whatever strategy is configured.
         results = get_retriever().search(
-            search_query, workspace_id=conversation.workspace_id, top_k=5
+            rewritten.text, workspace_id=conversation.workspace_id, top_k=5
         )
 
-        context = build_context(results)
-        chunks_by_id = {str(result.chunk.id): result.chunk for result in results}
-        # Retrieval provenance, keyed the same way, so a citation can carry
-        # where the chunk placed and what it scored. Captured here because
-        # `results` is the only place that knows it — once we drop to
-        # chunk_ids the ranking is gone.
-        provenance = {
-            str(result.chunk.id): (rank, result.score)
+        notes = [
+            Note(number=rank, chunk=result.chunk, score=result.score)
             for rank, result in enumerate(results, start=1)
-        }
+        ]
+        context = build_context(notes)
         user_content = f"{context}\n\nQuestion: {question}" if results else f"Question: {question}"
 
-        start = time.monotonic()
         with _tracer.start_as_current_span("rag.llm_call") as llm_span:
             llm_span.set_attribute(gen_ai.GEN_AI_PROVIDER_NAME, settings.LLM_PROVIDER)
             llm_span.set_attribute(gen_ai.GEN_AI_REQUEST_MODEL, settings.LLM_MODEL)
@@ -99,53 +102,91 @@ def _ask(conversation: Conversation, question: str) -> tuple[Message, list[Retri
             )
             llm_span.set_attribute(gen_ai.GEN_AI_USAGE_INPUT_TOKENS, result.input_tokens)
             llm_span.set_attribute(gen_ai.GEN_AI_USAGE_OUTPUT_TOKENS, result.output_tokens)
-            cost = _estimate_cost(result.input_tokens, result.output_tokens)
+            call_cost = _estimate_cost(result.input_tokens, result.output_tokens)
             # Not a gen_ai.* attribute: cost-per-token isn't part of the
             # stable semantic conventions yet (checked — only usage/token
             # counts are), so this stays a plain namespaced attribute
             # rather than guessing at a standard that doesn't exist.
-            if cost is not None:
-                llm_span.set_attribute("lorebase.cost_usd", float(cost))
+            if call_cost is not None:
+                llm_span.set_attribute("lorebase.cost_usd", float(call_cost))
+
+        input_tokens = rewritten.input_tokens + result.input_tokens
+        output_tokens = rewritten.output_tokens + result.output_tokens
         latency_ms = int((time.monotonic() - start) * 1000)
 
-        answer_text = str(result.output.get("answer", ""))
-        claimed_chunk_ids = result.output.get("cited_chunk_ids", [])
-        # The one place finding 7 actually gets enforced: only chunk_ids that
-        # were genuinely part of the context we just sent survive. Anything
-        # else — a typo'd id, a chunk cited from an earlier turn, a plausible
-        # guess — is silently dropped, never persisted as a Citation.
-        validated_chunk_ids = [
-            chunk_id for chunk_id in claimed_chunk_ids if chunk_id in chunks_by_id
-        ]
-        # Sorted by retrieval position rather than by the order the model
-        # happened to list them: the numbering a reader sees should mean
-        # "how the retriever ranked this", which is a fact, not "the order the
-        # model mentioned it", which is arbitrary.
-        validated_chunk_ids.sort(key=lambda chunk_id: provenance[chunk_id][0])
-
-        with transaction.atomic():
-            message = Message.objects.create(
-                conversation=conversation,
-                role=Message.Role.ASSISTANT,
-                content=answer_text,
-                latency_ms=latency_ms,
-                input_tokens=result.input_tokens,
-                output_tokens=result.output_tokens,
-                cost=cost,
-                retrieved_count=len(results),
-            )
-            Citation.objects.bulk_create(
-                Citation(
-                    message=message,
-                    chunk=chunks_by_id[chunk_id],
-                    rank=provenance[chunk_id][0],
-                    score=provenance[chunk_id][1],
-                )
-                for chunk_id in validated_chunk_ids
-            )
+        message = save_answer(
+            conversation,
+            result.output,
+            notes,
+            latency_ms=latency_ms,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            cost=_estimate_cost(input_tokens, output_tokens),
+        )
         turn_span.set_attribute("lorebase.retrieved_count", len(results))
-        turn_span.set_attribute("lorebase.citations_count", len(validated_chunk_ids))
         return message, results
+
+
+def save_answer(
+    conversation: Conversation,
+    output: dict[str, Any],
+    notes: Sequence[Note],
+    *,
+    latency_ms: int,
+    input_tokens: int,
+    output_tokens: int,
+    cost: Decimal | None,
+) -> Message:
+    """Persists the assistant's answer with the citations the server could
+    verify, shared by the direct and agentic paths.
+
+    The one place where "every citation points at a real source" is
+    enforced: a marker survives only if its number is a note of this turn.
+    Anything else (a typo, a number from an earlier turn, a plausible guess)
+    is removed from the text and never becomes a Citation. Survivors are
+    renumbered by retrieval rank, so the number a reader sees means "how the
+    retriever ranked this", not the order the model happened to use, and
+    each citation keeps the passage sentences that back its claims.
+    """
+    notes_by_number = {note.number: note for note in notes}
+    answer = str(output.get("answer", ""))
+    markers = find_markers(answer, notes_by_number.keys())
+    cited = sorted({number for marker in markers for number in marker.notes})
+    display = {number: position for position, number in enumerate(cited, start=1)}
+    claims: dict[int, list[str]] = {number: [] for number in cited}
+    for marker in markers:
+        for number in marker.notes:
+            claims[number].append(marker.claim)
+
+    with transaction.atomic():
+        message = Message.objects.create(
+            conversation=conversation,
+            role=Message.Role.ASSISTANT,
+            content=render_markers(answer, markers, display),
+            latency_ms=latency_ms,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            cost=cost,
+            retrieved_count=len(notes),
+        )
+        Citation.objects.bulk_create(
+            Citation(
+                message=message,
+                chunk=notes_by_number[number].chunk,
+                rank=number,
+                score=notes_by_number[number].score,
+                highlights=[
+                    [start, end]
+                    for start, end in supporting_spans(
+                        notes_by_number[number].chunk.content, claims[number]
+                    )
+                ],
+            )
+            for number in cited
+        )
+    # The caller's turn span (rag.ask or rag.ask_agentic) is the current one.
+    trace.get_current_span().set_attribute("lorebase.citations_count", len(cited))
+    return message
 
 
 TITLE_MAX_LENGTH = 60
