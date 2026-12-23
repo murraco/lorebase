@@ -1,17 +1,25 @@
+import { DecimalPipe } from '@angular/common';
 import { Component, computed, inject, OnInit, signal } from '@angular/core';
 
 import { AnalyticsService } from '../../core/analytics/analytics.service';
-import type { DashboardMetrics } from '../../core/models';
+import type { DashboardMetrics, SystemStatus } from '../../core/models';
+import { SystemService } from '../../core/system/system.service';
 
 @Component({
   selector: 'lorebase-panel-page',
+  imports: [DecimalPipe],
   templateUrl: './panel.page.html',
   styleUrl: './panel.page.css',
 })
 export class PanelPage implements OnInit {
   private readonly analyticsService = inject(AnalyticsService);
+  private readonly systemService = inject(SystemService);
 
   protected readonly metrics = signal<DashboardMetrics | null>(null);
+  /** Corpus and answer-quality figures, from the same endpoint as System
+   * status so the two never disagree. Optional: without it the panel still
+   * shows the rest. */
+  protected readonly status = signal<SystemStatus | null>(null);
   protected readonly loading = signal(true);
   protected readonly error = signal<string | null>(null);
 
@@ -25,8 +33,10 @@ export class PanelPage implements OnInit {
   });
 
   async ngOnInit(): Promise<void> {
+    const status = this.systemService.status().catch(() => null);
     try {
       this.metrics.set(await this.analyticsService.dashboard());
+      this.status.set(await status);
     } catch {
       this.error.set("Couldn't load the dashboard.");
     } finally {
@@ -39,9 +49,11 @@ export class PanelPage implements OnInit {
   }
 
   protected dayLabel(isoDate: string): string {
-    // en-US, always: matching the app's answers-in-English decision
-    // (see docs/roadmap.md), not the visitor's locale.
-    return new Date(isoDate).toLocaleDateString('en-US', { weekday: 'short' });
+    // en-US, always, to match the app's English text and not the visitor's
+    // locale. A date-only string parses as midnight UTC, so it is read back
+    // in UTC too: in the visitor's zone, west of Greenwich, it is still
+    // the day before.
+    return new Date(isoDate).toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' });
   }
 
   // Four decimals, not two: at light usage a month's total is still
@@ -58,5 +70,19 @@ export class PanelPage implements OnInit {
 
   protected formatMs(ms: number | null): string {
     return ms === null ? '—' : `${ms}ms`;
+  }
+
+  /** Rounded down: anything under 100 means part of the corpus can't be
+   * found by meaning yet, and 99.6% must not read as done. */
+  protected indexedPercent(status: SystemStatus): number | null {
+    return status.chunks === 0 ? null : Math.floor((status.embedded_chunks / status.chunks) * 100);
+  }
+
+  /** Answers that cited nothing: the system prompt forbids answering
+   * outside the notes, so any share above zero is worth a look. */
+  protected ungroundedPercent(status: SystemStatus): number | null {
+    return status.answers === 0
+      ? null
+      : Math.round((status.ungrounded_answers / status.answers) * 100);
   }
 }

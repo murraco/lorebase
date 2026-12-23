@@ -38,9 +38,36 @@
         [class.warn]="m.never_retrieved_documents > 0"
         title="Documents with no chunk ever cited in an answer"
       >
-        <p class="label">Never retrieved</p>
+        <p class="label">Never cited</p>
         <p class="num">{{ m.never_retrieved_documents }}</p>
       </div>
+      @if (status(); as s) {
+        <div class="card" title="Chunks with an embedding can be found by meaning">
+          <p class="label">Chunks</p>
+          <p class="num">{{ s.chunks | number }}</p>
+          @if (indexedPercent(s) !== null) {
+            <p class="sub">{{ indexedPercent(s) }}% indexed</p>
+          }
+        </div>
+        <div class="card" title="Mean sources cited per answer">
+          <p class="label">Cites per answer</p>
+          <p class="num">{{ s.avg_citations_per_answer ?? '—' }}</p>
+        </div>
+        <div
+          class="card"
+          [class.warn]="s.ungrounded_answers > 0"
+          title="Answers that cited no source at all"
+        >
+          <p class="label">Ungrounded</p>
+          <p class="num">{{ formatPercent(ungroundedPercent(s)) }}</p>
+          @if (s.answers > 0) {
+            <p class="sub">
+              {{ s.ungrounded_answers }} of {{ s.answers }}
+              {{ s.answers === 1 ? 'answer' : 'answers' }}
+            </p>
+          }
+        </div>
+      }
     </div>
 
     <section class="chart-section">
