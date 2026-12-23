@@ -7,7 +7,7 @@ from core.models import ApiKey
 
 
 class LorebaseTokenVerifier(TokenVerifier):
-    """The whole of Etapa 17's auth, despite the OAuth-shaped interface
+    """The whole of the MCP server's auth, despite the OAuth-shaped interface
     the SDK expects (AccessToken has client_id/scopes/subject like a JWT
     would): under the hood this is a flat API key lookup, same as
     core/management/commands/create_mcp_api_key.py hashes on the way in.
