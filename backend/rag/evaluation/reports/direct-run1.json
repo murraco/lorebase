@@ -1,0 +1,513 @@
+{
+  "workspace": "86115a66-05d0-4678-9e08-420b05d78215",
+  "strategy": "direct",
+  "answer_model": "claude-haiku-4-5-20251001",
+  "judge_model": "claude-haiku-4-5-20251001",
+  "retrieval_strategy": "hybrid_reranked",
+  "embedding": "local: intfloat/multilingual-e5-large",
+  "reranker": "local: cross-encoder/mmarco-mMiniLMv2-L12-H384-v1",
+  "corpus": [
+    {
+      "path": "docs/adr/0001-pgvector-over-qdrant.md",
+      "sha256": "b5efb861d12248c31d2238817ffcd18753e05545a9ec6d6db585d43aa477cded"
+    },
+    {
+      "path": "docs/adr/0002-postgres-fts-over-opensearch.md",
+      "sha256": "c5c889bc57ccef9f8c19a52f4ce685f8b4ee9a1de515675b14dfa520a2e5dd49"
+    },
+    {
+      "path": "docs/adr/0003-filesystem-storage-over-s3.md",
+      "sha256": "c0c255c291d150f00d090ae1777049be40dc14374dcc4ba59785a204fc735950"
+    },
+    {
+      "path": "docs/adr/0004-verified-citations-via-tool-use.md",
+      "sha256": "472c2ff698d385a90e56ea0df93e82148733bc0915d653e26fec3db9b1316a97"
+    },
+    {
+      "path": "docs/adr/0005-direct-over-agentic-retrieval.md",
+      "sha256": "b5dc7ebf1437417dfc3cece11894e1efecc886b51d69eabb23999b997c02b517"
+    },
+    {
+      "path": "docs/adr/0006-reciprocal-rank-fusion.md",
+      "sha256": "39f27ea9d807379a4b18e47172cb96ffd29e90434d63fa54dc6ca9e0ea2dbf65"
+    },
+    {
+      "path": "docs/adr/0007-session-auth-over-jwt.md",
+      "sha256": "7ec96ecfe3323f506cf21473c6af844e49060abf8eb3e43470c23300d88f150d"
+    },
+    {
+      "path": "docs/mcp-server.md",
+      "sha256": "6449d3986eb7d8f6e59fe59aaa0d199e5d0b10c638286834c98507e5d01611d2"
+    },
+    {
+      "path": "README.md",
+      "sha256": "7cbe8db4cd477ad2b69424ebf2ea069c86e668dde436279ff50437a8c4a4bdfd"
+    }
+  ],
+  "golden_set_size": 30,
+  "retrieval_hit_rate": 0.9666666666666667,
+  "aggregate": {
+    "llm_context_precision_with_reference": 0.632962962920327,
+    "context_recall": 0.9,
+    "faithfulness": 0.929897080044139,
+    "answer_relevancy": 0.8635479739867654,
+    "avg_latency_ms": 3651.633333333333,
+    "avg_input_tokens": 2694.4333333333334,
+    "avg_output_tokens": 183.5
+  },
+  "questions": [
+    {
+      "question": "Why does Lorebase store its embeddings in PostgreSQL with pgvector instead of running a separate vector database such as Qdrant?",
+      "kind": "comparative",
+      "expected_document": [
+        "docs/adr/0001-pgvector-over-qdrant.md"
+      ],
+      "retrieval_hit": true,
+      "latency_ms": 7315,
+      "input_tokens": 2909,
+      "output_tokens": 360,
+      "llm_context_precision_with_reference": 0.4166666666458333,
+      "context_recall": 1.0,
+      "faithfulness": 0.9545454545454546,
+      "answer_relevancy": 0.9486065079554105
+    },
+    {
+      "question": "What has to be true of a database before a Lorebase backup that contains vectors can be restored into it?",
+      "kind": "factual",
+      "expected_document": [
+        "docs/adr/0001-pgvector-over-qdrant.md"
+      ],
+      "retrieval_hit": true,
+      "latency_ms": 3448,
+      "input_tokens": 2892,
+      "output_tokens": 149,
+      "llm_context_precision_with_reference": 0.3333333333,
+      "context_recall": 1.0,
+      "faithfulness": 0.75,
+      "answer_relevancy": 0.9284193525134361
+    },
+    {
+      "question": "Under what conditions would Lorebase move from pgvector to Qdrant, and how much code would that touch?",
+      "kind": "why",
+      "expected_document": [
+        "docs/adr/0001-pgvector-over-qdrant.md"
+      ],
+      "retrieval_hit": true,
+      "latency_ms": 4213,
+      "input_tokens": 2897,
+      "output_tokens": 256,
+      "llm_context_precision_with_reference": 0.4499999999775,
+      "context_recall": 1.0,
+      "faithfulness": 0.8571428571428571,
+      "answer_relevancy": 0.9250164125391382
+    },
+    {
+      "question": "Why did Lorebase make PostgreSQL full-text search its permanent lexical retriever instead of starting with a placeholder and moving to OpenSearch later?",
+      "kind": "comparative",
+      "expected_document": [
+        "docs/adr/0002-postgres-fts-over-opensearch.md"
+      ],
+      "retrieval_hit": true,
+      "latency_ms": 3201,
+      "input_tokens": 2394,
+      "output_tokens": 188,
+      "llm_context_precision_with_reference": 0.36666666664833336,
+      "context_recall": 1.0,
+      "faithfulness": 1.0,
+      "answer_relevancy": 0.9455384795006708
+    },
+    {
+      "question": "Which PostgreSQL features make up Lorebase's lexical search?",
+      "kind": "factual",
+      "expected_document": [
+        "docs/adr/0002-postgres-fts-over-opensearch.md"
+      ],
+      "retrieval_hit": true,
+      "latency_ms": 2517,
+      "input_tokens": 2437,
+      "output_tokens": 109,
+      "llm_context_precision_with_reference": 0.249999999975,
+      "context_recall": 1.0,
+      "faithfulness": 0.8,
+      "answer_relevancy": 0.874739712820754
+    },
+    {
+      "question": "What is the known weakness of the keyword search configuration for notes written in Spanish, and how could it be fixed?",
+      "kind": "factual",
+      "expected_document": [
+        "docs/adr/0002-postgres-fts-over-opensearch.md"
+      ],
+      "retrieval_hit": true,
+      "latency_ms": 3230,
+      "input_tokens": 3223,
+      "output_tokens": 137,
+      "llm_context_precision_with_reference": 0.9999999999,
+      "context_recall": 1.0,
+      "faithfulness": 1.0,
+      "answer_relevancy": 0.850822722951096
+    },
+    {
+      "question": "Why does Lorebase keep original files on the local filesystem rather than in S3 or MinIO?",
+      "kind": "comparative",
+      "expected_document": [
+        "docs/adr/0003-filesystem-storage-over-s3.md"
+      ],
+      "retrieval_hit": true,
+      "latency_ms": 4261,
+      "input_tokens": 2515,
+      "output_tokens": 262,
+      "llm_context_precision_with_reference": 0.36666666664833336,
+      "context_recall": 1.0,
+      "faithfulness": 0.9285714285714286,
+      "answer_relevancy": 0.9631267481977824
+    },
+    {
+      "question": "What would it take to switch Lorebase to S3-compatible storage later?",
+      "kind": "factual",
+      "expected_document": [
+        "docs/adr/0003-filesystem-storage-over-s3.md"
+      ],
+      "retrieval_hit": true,
+      "latency_ms": 4018,
+      "input_tokens": 2729,
+      "output_tokens": 196,
+      "llm_context_precision_with_reference": 0.8333333332916666,
+      "context_recall": 1.0,
+      "faithfulness": 1.0,
+      "answer_relevancy": 0.9329093974638504
+    },
+    {
+      "question": "What do Lorebase's backup scripts not cover?",
+      "kind": "factual",
+      "expected_document": [
+        "docs/adr/0003-filesystem-storage-over-s3.md"
+      ],
+      "retrieval_hit": true,
+      "latency_ms": 2604,
+      "input_tokens": 2534,
+      "output_tokens": 97,
+      "llm_context_precision_with_reference": 0.0,
+      "context_recall": 0.0,
+      "faithfulness": 1.0,
+      "answer_relevancy": 0.0
+    },
+    {
+      "question": "How does Lorebase guarantee that a saved citation points to a chunk the model was actually given?",
+      "kind": "factual",
+      "expected_document": [
+        "docs/adr/0004-verified-citations-via-tool-use.md"
+      ],
+      "retrieval_hit": true,
+      "latency_ms": 5423,
+      "input_tokens": 2847,
+      "output_tokens": 290,
+      "llm_context_precision_with_reference": 0.9166666666361111,
+      "context_recall": 1.0,
+      "faithfulness": 1.0,
+      "answer_relevancy": 0.9497225921658857
+    },
+    {
+      "question": "In what order are the surviving citations of an answer numbered, and why?",
+      "kind": "factual",
+      "expected_document": [
+        "docs/adr/0004-verified-citations-via-tool-use.md"
+      ],
+      "retrieval_hit": true,
+      "latency_ms": 3026,
+      "input_tokens": 2969,
+      "output_tokens": 116,
+      "llm_context_precision_with_reference": 0.8666666666377778,
+      "context_recall": 1.0,
+      "faithfulness": 1.0,
+      "answer_relevancy": 0.8918993404980894
+    },
+    {
+      "question": "What can the server-side citation check not detect, and which metric covers that gap?",
+      "kind": "why",
+      "expected_document": [
+        "docs/adr/0004-verified-citations-via-tool-use.md"
+      ],
+      "retrieval_hit": true,
+      "latency_ms": 2790,
+      "input_tokens": 2876,
+      "output_tokens": 117,
+      "llm_context_precision_with_reference": 0.9999999999,
+      "context_recall": 1.0,
+      "faithfulness": 1.0,
+      "answer_relevancy": 0.850118291928501
+    },
+    {
+      "question": "How does direct retrieval differ from agentic retrieval in Lorebase?",
+      "kind": "comparative",
+      "expected_document": [
+        "docs/adr/0005-direct-over-agentic-retrieval.md"
+      ],
+      "retrieval_hit": true,
+      "latency_ms": 4615,
+      "input_tokens": 2590,
+      "output_tokens": 298,
+      "llm_context_precision_with_reference": 0.49999999995,
+      "context_recall": 1.0,
+      "faithfulness": 1.0,
+      "answer_relevancy": 0.9468671836824271
+    },
+    {
+      "question": "What would make Lorebase revisit its choice of direct retrieval?",
+      "kind": "why",
+      "expected_document": [
+        "docs/adr/0005-direct-over-agentic-retrieval.md"
+      ],
+      "retrieval_hit": true,
+      "latency_ms": 4104,
+      "input_tokens": 2564,
+      "output_tokens": 202,
+      "llm_context_precision_with_reference": 0.0,
+      "context_recall": 0.5,
+      "faithfulness": 0.75,
+      "answer_relevancy": 0.8996358667054349
+    },
+    {
+      "question": "Why does Lorebase merge the lexical and dense result lists with Reciprocal Rank Fusion instead of a weighted sum of scores?",
+      "kind": "comparative",
+      "expected_document": [
+        "docs/adr/0006-reciprocal-rank-fusion.md"
+      ],
+      "retrieval_hit": true,
+      "latency_ms": 4788,
+      "input_tokens": 2530,
+      "output_tokens": 294,
+      "llm_context_precision_with_reference": 0.6999999999766667,
+      "context_recall": 1.0,
+      "faithfulness": 0.9,
+      "answer_relevancy": 0.9474964053314433
+    },
+    {
+      "question": "What constant does Reciprocal Rank Fusion use in Lorebase, and where does it come from?",
+      "kind": "factual",
+      "expected_document": [
+        "docs/adr/0006-reciprocal-rank-fusion.md"
+      ],
+      "retrieval_hit": true,
+      "latency_ms": 2948,
+      "input_tokens": 2692,
+      "output_tokens": 127,
+      "llm_context_precision_with_reference": 0.9999999999,
+      "context_recall": 0.5,
+      "faithfulness": 1.0,
+      "answer_relevancy": 0.960568395387367
+    },
+    {
+      "question": "What information does Reciprocal Rank Fusion throw away?",
+      "kind": "factual",
+      "expected_document": [
+        "docs/adr/0006-reciprocal-rank-fusion.md"
+      ],
+      "retrieval_hit": true,
+      "latency_ms": 3194,
+      "input_tokens": 2754,
+      "output_tokens": 141,
+      "llm_context_precision_with_reference": 0.7555555555303703,
+      "context_recall": 1.0,
+      "faithfulness": 1.0,
+      "answer_relevancy": 0.8668909951996291
+    },
+    {
+      "question": "Why does the Angular app authenticate with Django session cookies instead of JWT?",
+      "kind": "comparative",
+      "expected_document": [
+        "docs/adr/0007-session-auth-over-jwt.md"
+      ],
+      "retrieval_hit": true,
+      "latency_ms": 4471,
+      "input_tokens": 2691,
+      "output_tokens": 226,
+      "llm_context_precision_with_reference": 0.9166666666361111,
+      "context_recall": 1.0,
+      "faithfulness": 0.95,
+      "answer_relevancy": 0.9635253765281792
+    },
+    {
+      "question": "How does the frontend send the CSRF token to the API?",
+      "kind": "factual",
+      "expected_document": [
+        "docs/adr/0007-session-auth-over-jwt.md"
+      ],
+      "retrieval_hit": true,
+      "latency_ms": 2540,
+      "input_tokens": 2635,
+      "output_tokens": 100,
+      "llm_context_precision_with_reference": 0.9999999999,
+      "context_recall": 1.0,
+      "faithfulness": 1.0,
+      "answer_relevancy": 0.9597897958471003
+    },
+    {
+      "question": "When would session authentication stop being enough for Lorebase?",
+      "kind": "why",
+      "expected_document": [
+        "docs/adr/0007-session-auth-over-jwt.md"
+      ],
+      "retrieval_hit": true,
+      "latency_ms": 3340,
+      "input_tokens": 2624,
+      "output_tokens": 177,
+      "llm_context_precision_with_reference": 0.19999999998,
+      "context_recall": 1.0,
+      "faithfulness": 1.0,
+      "answer_relevancy": 0.9318226394027435
+    },
+    {
+      "question": "Which tools does the Lorebase MCP server expose?",
+      "kind": "factual",
+      "expected_document": [
+        "docs/mcp-server.md"
+      ],
+      "retrieval_hit": true,
+      "latency_ms": 2348,
+      "input_tokens": 2425,
+      "output_tokens": 80,
+      "llm_context_precision_with_reference": 0.99999999995,
+      "context_recall": 1.0,
+      "faithfulness": 1.0,
+      "answer_relevancy": 0.9456313662730543
+    },
+    {
+      "question": "How do I create an API key for the MCP server, and what is the key tied to?",
+      "kind": "factual",
+      "expected_document": [
+        "docs/mcp-server.md"
+      ],
+      "retrieval_hit": true,
+      "latency_ms": 4695,
+      "input_tokens": 2654,
+      "output_tokens": 307,
+      "llm_context_precision_with_reference": 0.9999999999,
+      "context_recall": 1.0,
+      "faithfulness": 1.0,
+      "answer_relevancy": 0.9368413046209277
+    },
+    {
+      "question": "What command connects Claude Code to the Lorebase MCP server?",
+      "kind": "factual",
+      "expected_document": [
+        "docs/mcp-server.md"
+      ],
+      "retrieval_hit": true,
+      "latency_ms": 3111,
+      "input_tokens": 2495,
+      "output_tokens": 136,
+      "llm_context_precision_with_reference": 0.49999999995,
+      "context_recall": 1.0,
+      "faithfulness": 0.8571428571428571,
+      "answer_relevancy": 0.9350381894376311
+    },
+    {
+      "question": "Why is the first search_knowledge call after the MCP server starts slower than the next ones?",
+      "kind": "why",
+      "expected_document": [
+        "docs/mcp-server.md"
+      ],
+      "retrieval_hit": true,
+      "latency_ms": 2942,
+      "input_tokens": 2813,
+      "output_tokens": 104,
+      "llm_context_precision_with_reference": 0.9999999999,
+      "context_recall": 1.0,
+      "faithfulness": 0.8333333333333334,
+      "answer_relevancy": 0.9126175794629267
+    },
+    {
+      "question": "How many chunks does the reranker keep before the model writes its answer?",
+      "kind": "factual",
+      "expected_document": [
+        "README.md"
+      ],
+      "retrieval_hit": true,
+      "latency_ms": 2040,
+      "input_tokens": 2737,
+      "output_tokens": 69,
+      "llm_context_precision_with_reference": 0.49999999995,
+      "context_recall": 1.0,
+      "faithfulness": 1.0,
+      "answer_relevancy": 0.9446343830016847
+    },
+    {
+      "question": "Which local embedding model does Lorebase use by default?",
+      "kind": "factual",
+      "expected_document": [
+        "README.md"
+      ],
+      "retrieval_hit": true,
+      "latency_ms": 3121,
+      "input_tokens": 2641,
+      "output_tokens": 150,
+      "llm_context_precision_with_reference": 0.0,
+      "context_recall": 0.0,
+      "faithfulness": 1.0,
+      "answer_relevancy": 0.0
+    },
+    {
+      "question": "Which environment variable has to be set in infra/.env before Lorebase can answer questions?",
+      "kind": "factual",
+      "expected_document": [
+        "README.md"
+      ],
+      "retrieval_hit": true,
+      "latency_ms": 2220,
+      "input_tokens": 2916,
+      "output_tokens": 90,
+      "llm_context_precision_with_reference": 0.99999999995,
+      "context_recall": 1.0,
+      "faithfulness": 0.5,
+      "answer_relevancy": 0.90180101972564
+    },
+    {
+      "question": "Why does the MCP server authenticate with API keys when the web app uses session cookies?",
+      "kind": "multi_document",
+      "expected_document": [
+        "docs/adr/0007-session-auth-over-jwt.md",
+        "docs/mcp-server.md"
+      ],
+      "retrieval_hit": true,
+      "latency_ms": 3518,
+      "input_tokens": 2521,
+      "output_tokens": 183,
+      "llm_context_precision_with_reference": 0.8333333332916666,
+      "context_recall": 1.0,
+      "faithfulness": 0.875,
+      "answer_relevancy": 0.9607349245087141
+    },
+    {
+      "question": "What do the decisions to use pgvector and PostgreSQL full-text search have in common, and what would a later migration involve?",
+      "kind": "multi_document",
+      "expected_document": [
+        "docs/adr/0001-pgvector-over-qdrant.md",
+        "docs/adr/0002-postgres-fts-over-opensearch.md"
+      ],
+      "retrieval_hit": true,
+      "latency_ms": 5986,
+      "input_tokens": 2524,
+      "output_tokens": 381,
+      "llm_context_precision_with_reference": 0.36666666664833336,
+      "context_recall": 1.0,
+      "faithfulness": 0.9411764705882353,
+      "answer_relevancy": 0.8974462789740767
+    },
+    {
+      "question": "What kind of evidence would justify replacing Reciprocal Rank Fusion with a weighted fusion, and which other decision is held to the same standard?",
+      "kind": "multi_document",
+      "expected_document": [
+        "docs/adr/0006-reciprocal-rank-fusion.md",
+        "docs/adr/0005-direct-over-agentic-retrieval.md"
+      ],
+      "retrieval_hit": false,
+      "latency_ms": 3522,
+      "input_tokens": 2805,
+      "output_tokens": 163,
+      "llm_context_precision_with_reference": 0.9166666666361111,
+      "context_recall": 1.0,
+      "faithfulness": 1.0,
+      "answer_relevancy": 0.9341779569793696
+    }
+  ]
+}
