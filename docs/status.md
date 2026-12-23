@@ -58,17 +58,24 @@ One question: should the app search once (direct) or let the model decide what t
 - **Counting.** Latency and tokens cover the whole request in both paths: from the question arriving until the answer is ready to be saved, with every model call (the rewrite, each agentic step, the answer) and every search and rerank inside. The first search of a run is a warm-up outside the timing, so loading the local models is not charged to a question.
 - **Report.** `--output` writes the scores, the per-question rows, the answer and judge models, the embedding and reranker settings and the SHA-256 of every indexed document, so a run says what it was run on.
 
-> Pending: the table below is filled by the run on the sample corpus. It has not been made yet, and the earlier numbers, measured on private notes with latency counted differently in each path, were withdrawn.
+Two runs of each path on 22 Dec 2026 with the default settings: `claude-haiku-4-5-20251001` answering and judging, the local embedding model and reranker. Each cell is the mean of the two runs, with the runs in parentheses. The four reports are in `backend/rag/evaluation/reports/`; the document hashes they record are from before these numbers were added to the README and this ADR.
 
 | | Direct | Agentic |
 |---|---|---|
-| Hit rate | pending | pending |
-| Context precision | pending | pending |
-| Context recall | pending | pending |
-| Faithfulness | pending | pending |
-| Answer relevancy | pending | pending |
-| Average latency | pending | pending |
-| Average input tokens | pending | pending |
+| Hit rate | 0.97 (29/30, 29/30) | 0.98 (29/30, 30/30) |
+| Context precision | 0.63 (0.63, 0.63) | 0.63 (0.62, 0.64) |
+| Context recall | 0.90 (0.90, 0.90) | 0.96 (0.95, 0.97) |
+| Faithfulness | 0.94 (0.93, 0.96) | 0.95 (0.94, 0.96) |
+| Answer relevancy | 0.86 (0.86, 0.86) | 0.93 (0.93, 0.93) |
+| Average latency | 3.6 s (3.7 s, 3.6 s) | 4.7 s (4.7 s, 4.7 s) |
+| Average input tokens | 2,694 (2,694, 2,694) | 5,257 (5,330, 5,183) |
+
+What the two runs show:
+
+- Agentic answered two questions that direct could not, in both runs: which embedding model is the default, and what the backup scripts do not cover. Direct's one search returned README sections that do not hold the answer, so the hit-rate check counted them (right document, wrong section), and its answer said it could not find it, which RAGAS scores 0 for answer relevancy. Those two zeros are the whole answer relevancy gap.
+- On the other 28 questions the scores match within the noise described below.
+- Agentic used about twice the input tokens and 1.1 s more per answer on average, and varied more: up to 14,979 input tokens and 9.1 s on one question, where direct stayed under 3,300 tokens and 7.3 s.
+- RAGAS returned no context precision for one agentic question in the first run and three in the second (`NaN` in the reports); the agentic means leave them out.
 
 How to read these numbers:
 
@@ -95,7 +102,7 @@ uv run python manage.py evaluate --strategy agentic --output rag/evaluation/repo
 
 `load_eval_corpus` reads the README and the other documents from the checkout, so it does not work inside the backend container, which holds only `backend/`. Run it again after editing a document: it copies the files again and syncs the difference.
 
-The decision these numbers will test, direct retrieval by default, is recorded in `docs/adr/0005-direct-over-agentic-retrieval.md`; until the run is made it is provisional.
+The decision these numbers tested, direct retrieval by default, and what follows from them are in `docs/adr/0005-direct-over-agentic-retrieval.md`.
 
 ## Known limitations
 
@@ -117,10 +124,11 @@ The decision these numbers will test, direct retrieval by default, is recorded i
 
 Candidates, in priority order. None is scheduled.
 
-1. The number of searches each agentic question made, recorded in the evaluation report next to the latency it explains (the report already names the models, the settings and the documents it ran on).
-2. A language setting per document for keyword search, and the heading path included in the index.
-3. Dates extracted when indexing, replacing the date handling in the rewrite call and the unindexed scan.
-4. Expiry for MCP keys, a workspace switcher, and token-level streaming.
-5. Specs for the source list and for the add-source, confirm and system-status dialogs.
+1. A fallback to the agentic loop when a direct answer finds nothing, measured with the same golden set: the change the evaluation points to.
+2. The number of searches each agentic question made, recorded in the evaluation report next to the latency it explains (the report already names the models, the settings and the documents it ran on).
+3. A language setting per document for keyword search, and the heading path included in the index.
+4. Dates extracted when indexing, replacing the date handling in the rewrite call and the unindexed scan.
+5. Expiry for MCP keys, a workspace switcher, and token-level streaming.
+6. Specs for the source list and for the add-source, confirm and system-status dialogs.
 
 Out of scope by design: per-document permissions, a public API with webhooks or an SDK, connectors for Notion, Confluence, Drive and Slack, other vector or search stores, OCR, voice, and fine-tuning.
