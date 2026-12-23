@@ -1,96 +1,95 @@
-# Working on Lorebase with Claude
+# Lorebase
 
-Lorebase is Mauricio's learning project for RAG/LLM/applied AI — built to prepare
-for a Software Engineer role with an Applied AI focus (broad SWE competence with
-AI systems as one strong skill, not a narrow AI-specialist role). He's a Senior
-Software Engineer with 10+ years (Python/Django/PostgreSQL/Redis-leaning
-full-stack, ships Angular/TypeScript/Terraform too, comfortable with production
-systems and infra). **Don't over-explain generic engineering he already knows —
-Django, Postgres, Docker, testing, deployment.** Focus teaching on what's
-actually new to him: RAG-specific concepts, embedding/retrieval techniques,
-evaluation methodology, prompt/agent design, MCP.
+Lorebase is a self-hosted RAG app: it indexes Markdown notes, text files, PDFs and GitHub repositories, retrieves with PostgreSQL full-text search plus pgvector embeddings fused by Reciprocal Rank Fusion and reranked by a cross-encoder, and has Claude answer from the top five chunks only. The server checks every citation against the chunks that were actually retrieved. It ships a Django REST API, an Angular app, an MCP server that exposes the same retrieval, and an evaluation harness (RAGAS). What is built, measured and missing is in `docs/status.md`; design decisions are in `docs/adr/`.
 
-These rules override default behavior. If a rule below is missing context or
-seems to conflict with something Mauricio says in a conversation, ask rather
-than picking one silently.
+## Commands
 
-## Collaboration mode: this is a learning project, not a delivery race
+Run from the repository root unless a folder is given.
 
-- **Explain the why, not just the what.** Cover pros/cons of real alternatives
-  considered (e.g. why hybrid search over pure dense retrieval, why RRF over a
-  learned fusion) — not just what got implemented.
-- **When there's a genuine design choice** (not a forced/obvious one), offer
-  the options and ask which one he wants — use AskUserQuestion — rather than
-  silently picking one.
-- **New architecture/design patterns count as novel even in a familiar stack.**
-  An ABC + registry (plugin/strategy pattern) needed the same explain-first
-  treatment as a brand-new library, even though Django itself was familiar.
-  Explain a new abstraction's purpose *before or while* building it, not only
-  when asked.
-- **Build from fundamentals up on genuinely new material.** Ground a new
-  concept in a plain-language definition and a concrete example before
-  layering the interesting/advanced nuance on top — don't open on the nuance.
-- **Check understanding with a targeted question before stacking the next
-  concept on top of the last one**, especially on genuinely new material.
-  Calibrate how much of this to do by novelty: move fast through things he
-  already knows, slow down deliberately on what's actually new.
-- **"Go slow" means explain concepts/decisions and pause when it's genuinely
-  warranted — never literally "take longer" for its own sake.** A long
-  uninterrupted implementation stretch is the wrong response to "ir más
-  lento," even if it followed a solid upfront explanation.
-- **Never fabricate claims.** Don't present something as a known fact
-  (interview questions, benchmark numbers, "industry standard practice")
-  without an actual basis. If it's a reasonable inference or general
-  impression rather than something verified, say so explicitly. This matters
-  more here because answers directly feed his job-search prep.
-- **End-of-stage wrap-up:** summarize what changed framed as *why* and *for
-  what purpose*, not a bare file list. Use a Mermaid diagram (` ```mermaid `,
-  never ASCII art) when it would genuinely clarify a multi-step flow.
+```bash
+cp infra/.env.example infra/.env          # set ANTHROPIC_API_KEY to get answers, and LOREBASE_ADMIN_* for a first user
+docker compose -f infra/docker-compose.yml up --build
+```
 
-## Workflow: pause at stage boundaries
+Ports: app 8080, Django (admin, API, `/api/schema/swagger-ui/`) 8000, MCP server 8001 (`/mcp`), Postgres 5434, Redis 6379. The backend container applies migrations and runs `manage.py bootstrap_workspace` on every start. The production stack is `infra/docker-compose.prod.yml` (project `lorebase-prod`, env file `infra/.env.prod`).
 
-Stop at the end of each implementation stage — or any other natural
-checkpoint — and let Mauricio review before proposing commits. Don't chain
-through multiple stages' work silently. If a stage's diff is large or touches
-several unrelated concerns, split it into more than one commit instead of one
-giant one.
+Backend, from `backend/` (uv, Python 3.13):
 
-## Commit conventions
+```bash
+uv sync --locked
+make lint          # ruff check + mypy
+make format        # ruff format + ruff check --fix
+make test          # pytest (coverage is on by default)
+make migrate       # makemigrations, run (runserver) and shell have targets too
+uv run pytest tests/rag/test_chat_service.py -k citation   # one file or test
+```
 
-- **Never run `git commit` yourself.** Hand over ready-to-run commands and
-  wait for him to run them — he wants sole authorship. Never add a
-  Claude/AI co-authorship trailer.
-- **Title only, no body.** A short imperative-mood summary line (`Add X`,
-  `Fix Y` — not `Added`/`Adding`) and nothing else. No `-m` body paragraph, no
-  multi-paragraph heredoc explaining the change — even when the change has a
-  real, interesting "why." That explanation belongs in code comments or
-  `docs/roadmap.md`, not the commit message.
-- **No Conventional Commits prefixes.** No `feat:`, `chore:`, `fix:` — this is
-  a solo portfolio project with no release pipeline, so the ceremony of
-  deciding feat-vs-chore isn't worth paying for.
-- **Never reference "Etapa N" / "stage N" / "phase N" in a commit title, in
-  any language.** Describe the actual change instead — the roadmap numbering
-  is a planning-conversation artifact, not something that belongs in git
-  history. This includes "mark this stage done" commits: describe the work
-  recorded (e.g. "Record the GitHub connector implementation in the
-  roadmap"), never "Mark stage N done."
+Management commands: `sync_source <source-id>`, `ask "<question>" [--workspace <id>]`, `load_eval_corpus` (the README, ADRs and MCP guide as a source), `evaluate [--strategy direct|agentic] [--limit N] [--output report.json]`, `create_mcp_api_key --membership <id> --name <label>`, `run_mcp_server`, `bootstrap_workspace`.
 
-## Testing and verification: questions must be in English
+Frontend, from `frontend/` (Node version in `.nvmrc`):
 
-Any question used to exercise the chat/retrieval system — automated test
-bodies, `manage.py ask`, ad-hoc `manage.py shell` verification, and
-especially the Etapa 16 golden set (~30 questions) — must be written in
-**English**, even though the real notes corpus is a genuine Spanish/English
-mix. The conversation with Mauricio stays in Spanish; only queries sent *into*
-the system must be English. Cross-lingual retrieval (English question →
-Spanish chunk) is expected and intentional — it's also why the local reranker
-model was deliberately chosen to be multilingual rather than English-only.
+```bash
+npm ci
+npm start                # ng serve
+npm run lint
+npm test                 # ng test (Vitest)
+npm run build
+npm run generate:api     # rewrites src/app/core/api/schema.d.ts from the backend schema
+```
 
-## Where the roadmap and design decisions live
+## Architecture
 
-`docs/roadmap.md` is the live source of truth for what's built, what's
-pending, and the reasoning behind non-obvious choices ("Notas de la
-implementación real" per stage, "Deuda técnica y pendientes conocidos" for
-deliberate deferrals). Read it before assuming something is or isn't done —
-don't rely on conversation memory alone, verify against the file and `git
-log`.
+```text
+backend/            Django project, managed with uv
+  config/           settings/ (base, dev, test, prod), urls, celery, logging, telemetry
+  core/             User, Workspace, Membership, ApiKey, auth views, rate limiting, system status
+  sources/          Source, Document, SyncRun; connectors/ (local folder, GitHub); sync and locking
+  ingestion/        Chunk model; parsers/ (Markdown, PDF); chunking/ (by heading); pipeline
+  rag/              embeddings/, reranking/, retrieval/, llm/, chat/ (rewriting, service, agentic,
+                    streaming), evaluation/ (golden set, reports), Conversation, Message, Citation
+  analytics/        Feedback and dashboard metrics
+  mcp_server/       search_knowledge, get_document, list_sources; API-key auth
+  tests/            mirrors the app layout
+frontend/           Angular, standalone components and signals
+  src/app/core/     API client, auth, chat, sources, conversations, analytics, theme
+  src/app/features/ chat, corpus, panel, login, shell
+infra/              Compose files (dev and prod), .env examples, postgres init, backup and restore
+docs/               status.md, setup.md, mcp-server.md, adr/
+```
+
+A chat turn: `rag/chat/service.py` rewrites the query, calls `get_retriever()` (`rag/retrieval/factory.py`), builds the prompt from the retrieved chunks, forces a `provide_answer` tool call whose text carries `[n]` markers, keeps only the numbers of notes it handed out (`rag/chat/citations.py`), and saves the message with its citations.
+
+Rules the code relies on:
+
+- Embeddings, rerankers, LLMs and connectors sit behind abstract interfaces with factories. Tests run on the fake providers (`config/settings/test.py`); never make a test call a real API.
+- Retrievers share one `search()` signature and are traced with `@traced_search`. `DateAwareRetriever` and `RerankingRetriever` wrap another retriever; compose new behavior the same way in `rag/retrieval/factory.py`.
+- `Chunk.content` is an exact slice of the source file so that `start_line` and `end_line` stay correct. Use `content_with_heading` for embeddings and prompts.
+- `EMBEDDING_DIMENSIONS` is fixed when the vector column is created; changing it needs a migration and a full re-embed.
+- `frontend/src/app/core/api/schema.d.ts` is generated. Change the API, then run `npm run generate:api`.
+- Settings and secrets come from environment variables; `infra/.env.example` lists every variable. Never commit a `.env` file.
+
+## Conventions
+
+- Code, identifiers, comments and documentation are in English. Comments and documentation describe the thing itself; they do not refer to planning stages or numbered phases.
+- Python: ruff (line length 100) and mypy; migrations and `tests/` are excluded from mypy.
+- TypeScript: ESLint (`npm run lint`) and Prettier (`frontend/.prettierrc`).
+- Diagrams in docs are Mermaid, never ASCII art. Prose in Markdown is not hard-wrapped.
+
+Commits:
+
+- **Title only, no body.** One line in the imperative mood (`Add X`, `Fix Y`, not `Added` or `Adding`), starting with a capital letter, with no trailing period and at most 72 characters. Anything longer to say belongs in code comments or the docs.
+- **No Conventional Commits prefixes** (`feat:`, `chore:`, `fix:`) and no web-editor titles such as "Update README.md".
+- **No planning vocabulary.** A title never mentions stages, phases or numbered steps, in any language. Describe the actual change instead (for example "Add the GitHub connector").
+- One logical change per commit: if a change touches several unrelated concerns, split it.
+- **Never run `git commit` yourself.** Hand over ready-to-run commands and wait for them to be run by hand. Never add a Claude or other AI co-authorship trailer.
+
+## How to verify a change
+
+Run what the change touches; CI (`.github/workflows/ci.yml`) runs all of it.
+
+- Backend: `make lint`, then `uv run ruff format --check .` (CI runs it and `make lint` does not), then `make test`. Tests need PostgreSQL with the pgvector extension (also enabled on `template1`, as `infra/postgres/init.sql` does) and Redis. After `cp infra/.env.example infra/.env` and `cp infra/.env.example backend/.env`, `docker compose -f infra/docker-compose.yml up -d db redis` starts them and the default `DATABASE_URL` reaches Postgres on port 5434.
+- Frontend: `npm run lint`, `npm test`, `npm run build`.
+- A model change needs a migration (`make makemigrations`) and a test. An API change needs `npm run generate:api` and the regenerated `schema.d.ts` in the same change.
+- Any question used to exercise the chat or retrieval system (test bodies, `manage.py ask`, shell checks, the golden set) is written in English, even though notes may mix English and Spanish. Cross-lingual retrieval is expected; it is why the local reranker is multilingual.
+- Retrieval or chunking changes are compared with `manage.py evaluate --output <file>` against the numbers in "What was measured" of `docs/status.md`, not judged by eye. It calls real APIs and costs money, so run it only when asked.
+- Verify against the code and `git log`, not memory or old notes. Never present a benchmark number or a "best practice" without a basis; if something is an inference, say so.
