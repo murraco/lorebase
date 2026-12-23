@@ -20,7 +20,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev
 
 # --- Runtime stage: slim image, no uv/build tools ---
-FROM python:3.13-slim-bookworm
+FROM python:3.15-slim-bookworm
 
 RUN groupadd --system app && useradd --system --gid app app
 
