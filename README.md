@@ -97,7 +97,21 @@ Each one has its record in [`docs/adr`](docs/adr):
 
 Should the app search once (direct), or let the model decide what to search, possibly several times (agentic)? `manage.py evaluate` runs a 30-question golden set through either path and scores the answers with RAGAS and a plain hit-rate check. The corpus is Lorebase's own README, ADRs and MCP guide: nine files that anyone with a checkout can load with `manage.py load_eval_corpus`. Latency and tokens are counted for the whole request in both paths, every model call and search included, and each report records the models, settings and document hashes it ran on.
 
-The numbers for this corpus are pending: the run calls a paid API and has not been made yet. [`docs/status.md`](docs/status.md#what-was-measured) has the method, the makeup of the questions and the commands to repeat it. The app uses direct retrieval; the agentic path stays in the code and is reachable only through the evaluation command.
+Two runs of each path on 22 Dec 2026, averaged, with Claude Haiku 4.5 answering and judging:
+
+| | Direct | Agentic |
+|---|---|---|
+| Hit rate | 0.97 | 0.98 |
+| Context precision | 0.63 | 0.63 |
+| Context recall | 0.90 | 0.96 |
+| Faithfulness | 0.94 | 0.95 |
+| Answer relevancy | 0.86 | 0.93 |
+| Average latency | 3.6 s | 4.7 s |
+| Average input tokens | 2,694 | 5,257 |
+
+Agentic answered two questions that direct could not. In both runs, direct's single search brought back README sections without the answer (which embedding model is the default, and what the backup scripts leave out), and its answer said it could not find it instead of guessing. On the other 28 questions the two paths scored the same within run-to-run noise. Agentic used about twice the input tokens and a second more per answer, and it varied more: up to 15,000 input tokens on one question, while direct stayed under 3,300.
+
+The app keeps direct retrieval, which costs the same on every question and says when it finds nothing. The change these numbers point to is narrower than switching: run the agentic loop only after an answer like those two ([ADR 0005](docs/adr/0005-direct-over-agentic-retrieval.md)). [`docs/status.md`](docs/status.md#what-was-measured) has the method, each run's numbers and the commands to repeat it, and the four reports are in [`backend/rag/evaluation/reports/`](backend/rag/evaluation/reports/).
 
 ## File structure
 
