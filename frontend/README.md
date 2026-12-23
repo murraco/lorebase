@@ -1,61 +1,40 @@
-# Frontend
+# Lorebase frontend
 
-This project was generated using [Angular CLI](https://github.com/angular/angular-cli) version 22.1.3.
+The Angular app for Lorebase: chat with cited answers, a corpus browser, a panel with usage metrics, and the source and status dialogs. It uses standalone components and signals; pages are in `src/app/features/` and services in `src/app/core/`.
 
-## Development server
+## Run it
 
-To start a local development server, run:
-
-```bash
-ng serve
-```
-
-Once the server is running, open your browser and navigate to `http://localhost:4200/`. The application will automatically reload whenever you modify any of the source files.
-
-## Code scaffolding
-
-Angular CLI includes powerful code scaffolding tools. To generate a new component, run:
+Use Node 24 (`.nvmrc`). Angular CLI 22 does not support Node 25.
 
 ```bash
-ng generate component component-name
+npm ci
+npm start
 ```
 
-For a complete list of available schematics (such as `components`, `directives`, or `pipes`), run:
+`npm start` serves the app at `http://localhost:4200` with live reload. The app calls the API on its own origin (`/api/...`) so the Django session and CSRF cookies are sent back, which means the dev server needs a proxy that forwards `/api` to the backend. Save this as a `proxy.conf.json` of your own and start with `npm start -- --proxy-config proxy.conf.json`:
+
+```json
+{
+  "/api": { "target": "http://localhost:8000", "secure": false }
+}
+```
+
+To see the whole app without a dev server, run the Docker Compose stack from the repository root (see the [Quick start](../README.md#quick-start)): its Nginx container serves the production build at `http://localhost:8080` and proxies `/api` to the backend.
+
+## Test, lint and build
 
 ```bash
-ng generate --help
+npm test           # Vitest through the Angular unit-test builder
+npm run lint       # ESLint with angular-eslint
+npm run build      # production build into dist/frontend/browser
 ```
 
-## Building
+## The API client
 
-To build the project run:
-
-```bash
-ng build
-```
-
-This will compile your project and store the build artifacts in the `dist/` directory. By default, the production build optimizes your application for performance and speed.
-
-## Running unit tests
-
-To execute unit tests with the [Vitest](https://vitest.dev/) test runner, use the following command:
-
-```bash
-ng test
-```
-
-## Regenerating the API client
-
-The TypeScript types under `src/app/core/api/` are generated from the backend's OpenAPI
-schema. After changing a Django serializer or view, regenerate them with:
+`src/app/core/api/schema.d.ts` holds the TypeScript types of the backend API and is generated, so don't edit it. After changing a Django serializer or view, regenerate it:
 
 ```bash
 npm run generate:api
 ```
 
-This runs `manage.py spectacular` against the backend code (no running server needed) and
-feeds the result through `openapi-typescript`.
-
-## Additional Resources
-
-For more information on using the Angular CLI, including detailed command references, visit the [Angular CLI Overview and Command Reference](https://angular.dev/tools/cli) page.
+The script runs `manage.py spectacular` in `../backend` (through `uv`, no running server needed) and feeds the OpenAPI schema it writes to `openapi-typescript`. Requests go through `openapi-fetch` in `src/app/core/api/client.ts`, which adds the CSRF header. `.npmrc` sets `legacy-peer-deps` because `openapi-typescript` still declares a TypeScript 5 peer while the app uses TypeScript 6.
