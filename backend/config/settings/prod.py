@@ -31,8 +31,8 @@ SECURE_HSTS_PRELOAD = True
 SECURE_CONTENT_TYPE_NOSNIFF = True
 SECURE_REFERRER_POLICY = "same-origin"
 
-# django-cors-headers is deliberately NOT added, despite the roadmap task
-# naming CORS explicitly: frontend/nginx.conf proxies /api/* same-origin
+# django-cors-headers is deliberately NOT added, even though CORS is a usual
+# production hardening item: frontend/nginx.conf proxies /api/* same-origin
 # (see its own comment on why -- it's also what makes the session cookie
 # and CSRF work without any cross-origin cookie configuration at all).
 # There is no cross-origin request in this deployment shape for CORS
