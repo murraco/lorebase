@@ -12,6 +12,16 @@
   grid-template-columns: 64px 1fr;
 }
 
+/* A third column for the cited passage, taken from the conversation: at
+   1280 the answer goes from 720 to 574px wide. */
+.app.has-cite-panel {
+  grid-template-columns: 250px minmax(0, 1fr) 400px;
+}
+
+.app.collapsed.has-cite-panel {
+  grid-template-columns: 64px minmax(0, 1fr) 400px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .app {
     transition: none;
@@ -347,7 +357,7 @@
    own `height: 100%` against .main's definite 100vh instead (see e.g.
    chat.page.css), which achieves the same result without depending on
    a selector that can't reach across the router-outlet boundary. */
-.main > *:not(lorebase-metrics-bar):not(router-outlet) {
+.main > *:not(router-outlet) {
   flex: 1 1 auto;
   min-height: 0;
 }

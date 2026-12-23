@@ -1,0 +1,55 @@
+@if (panel.open(); as open) {
+  @if (panel.sheet()) {
+    <button
+      type="button"
+      class="cite-scrim"
+      tabindex="-1"
+      aria-label="Close passage"
+      (click)="panel.close()"
+    ></button>
+  }
+  <aside
+    #container
+    class="cite-panel"
+    [class.sheet]="panel.sheet()"
+    [attr.role]="panel.sheet() ? 'dialog' : null"
+    [attr.aria-modal]="panel.sheet() ? 'true' : null"
+    aria-label="Cited passage"
+    [style.transform]="dragOffset() ? 'translateY(' + dragOffset() + 'px)' : null"
+  >
+    <div
+      class="cite-handle"
+      (pointerdown)="startDrag($event)"
+      (pointermove)="drag($event)"
+      (pointerup)="endDrag()"
+      (pointercancel)="endDrag()"
+    >
+      @if (panel.sheet()) {
+        <span class="cite-grip"></span>
+      }
+      <header class="cite-head">
+        <span class="cite-n">{{ open.number }}</span>
+        <div class="cite-titles">
+          <h2 #heading class="cite-title" tabindex="-1">{{ title(open.citation) }}</h2>
+          <p class="cite-doc">
+            <span>{{ fileName(open.citation.path) }}</span>
+            <span>lines {{ open.citation.start_line }}–{{ open.citation.end_line }}</span>
+          </p>
+        </div>
+        <button type="button" class="cite-close" aria-label="Close passage" (click)="panel.close()">
+          <svg viewBox="0 0 14 14" aria-hidden="true">
+            <line x1="3" y1="3" x2="11" y2="11" />
+            <line x1="11" y1="3" x2="3" y2="11" />
+          </svg>
+        </button>
+      </header>
+    </div>
+    <div
+      #body
+      class="cite-body rendered-markdown"
+      tabindex="0"
+      role="region"
+      aria-label="Passage"
+    ></div>
+  </aside>
+}

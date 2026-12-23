@@ -3,7 +3,11 @@
      are messages the thread takes the space and the composer docks to the
      bottom. Doing this with a modifier class rather than two copies of the
      markup keeps the textarea's state (and focus) across the transition. -->
-<div class="chat" [class.is-empty]="isEmpty()">
+<div
+  class="chat"
+  [class.is-empty]="isEmpty()"
+  [class.sheet-open]="citationPanel.open() !== null && citationPanel.sheet()"
+>
   <div class="conversation-column">
     <div class="thread" #thread>
       @if (loadError()) {
@@ -50,44 +54,20 @@
           </span>
         } @else {
           <article class="memo">
-            <!-- Provenance header: what it took to produce the paragraph
-               below. Every figure comes off the persisted message, so
-               nothing here is decorative. -->
-            <div class="memo-meta">
-              @if (message.retrievedCount) {
-                <span>
-                  <span class="k">retrieved</span>
-                  <span class="v">{{ message.retrievedCount }}</span>
-                </span>
-              }
-              <span>
-                <span class="k">cited</span>
-                <span class="v" [class.none]="message.citations.length === 0">
-                  {{ message.citations.length }}
-                </span>
-              </span>
-              @if (latencySeconds(message.latencyMs); as latency) {
-                <span
-                  ><span class="k">took</span><span class="v">{{ latency }}s</span></span
-                >
-              }
-              @if (formatCost(message.cost); as cost) {
-                <span
-                  ><span class="k">cost</span><span class="v">{{ cost }}</span></span
-                >
-              }
-            </div>
-
             <div
               class="memo-prose rendered-markdown"
-              [innerHTML]="message.content | markdown"
+              [lorebaseAnswerProse]="message.content"
+              [citations]="message.citations"
+              [messageId]="message.id"
+              [streaming]="!!message.streaming"
             ></div>
 
             <!-- A row under the answer, not a column beside it. The margin
                column was marginalia for content that is paths and
                numbers, and it left a mostly-empty 190px gutter that made
                the answer narrower for no gain. This is the pattern people
-               already read as "here is what this is based on". -->
+               already read as "here is what this is based on". The numbers
+               are the ones the answer's markers carry. -->
             @if (message.citations.length > 0) {
               <div class="sources">
                 <span class="sources-label">Sources</span>
@@ -95,57 +75,77 @@
                   <button
                     type="button"
                     class="source-chip"
-                    [class.open]="expandedCitationId() === citation.id"
+                    [class.open]="citationPanel.isOpen(message.id, i + 1)"
+                    [attr.aria-expanded]="citationPanel.isOpen(message.id, i + 1)"
                     [title]="
                       citation.path + ' · lines ' + citation.start_line + '–' + citation.end_line
                     "
-                    (click)="toggleCitation(citation.id)"
+                    (click)="openCitation(message, i + 1, $event)"
                   >
                     <span class="chip-n">{{ i + 1 }}</span>
-                    <span class="chip-name">{{ citation.heading_path || citation.path }}</span>
+                    @let label = chipLabel(citation);
+                    <span class="chip-name">
+                      @if (label.lead) {
+                        <span class="chip-lead">{{ label.lead }}</span
+                        ><span class="chip-sep"> › </span>
+                      }
+                      <span class="chip-section">{{ label.section }}</span>
+                    </span>
                   </button>
                 }
               </div>
-
-              <!-- The passage opens directly under the chip that opened it,
-                 at the foot of its own turn. The docked panel it replaces
-                 was the right answer to the previous layout, where the
-                 control sat in a margin with nowhere sensible to expand;
-                 now that the chips end the answer, adjacency is available
-                 and a separate surface is no longer worth its cost. -->
-              @for (citation of message.citations; track citation.id; let i = $index) {
-                @if (expandedCitationId() === citation.id) {
-                  <figure class="passage">
-                    <figcaption>
-                      <span class="passage-n">{{ i + 1 }}</span>
-                      <span class="passage-path">{{ citation.path }}</span>
-                      <span class="passage-lines"
-                        >lines {{ citation.start_line }}–{{ citation.end_line }}</span
-                      >
-                      <button
-                        type="button"
-                        class="passage-close"
-                        aria-label="Close passage"
-                        (click)="toggleCitation(citation.id)"
-                      >
-                        ×
-                      </button>
-                    </figcaption>
-                    <pre>{{ citation.content }}</pre>
-                  </figure>
-                }
-              }
-            } @else {
+            } @else if (!message.streaming) {
               <p class="ungrounded">No source was cited for this answer. Treat it as unverified.</p>
             }
 
-            <lorebase-answer-actions
-              [rating]="message.feedbackRating"
-              [comment]="message.feedbackComment"
-              [content]="message.content"
-              (rated)="rate(message, $event)"
-              (commentSaved)="saveComment(message, $event)"
-            />
+            @if (!message.streaming) {
+              <lorebase-answer-actions
+                [rating]="message.feedbackRating"
+                [comment]="message.feedbackComment"
+                [content]="message.content"
+                (rated)="rate(message, $event)"
+                (commentSaved)="saveComment(message, $event)"
+              />
+
+              <!-- What it took to produce the answer. Every figure comes
+                 off the persisted message, so nothing here is decorative,
+                 but it is for whoever tunes the system, not for reading
+                 the answer: folded away until asked for. -->
+              <details class="answer-details">
+                <summary>
+                  <svg class="details-chevron" viewBox="0 0 12 12" aria-hidden="true">
+                    <polyline points="4 2 8 6 4 10" />
+                  </svg>
+                  Details
+                </summary>
+                <div class="details-body">
+                  <div class="memo-meta">
+                    @if (message.retrievedCount) {
+                      <span>
+                        <span class="k">retrieved</span>
+                        <span class="v">{{ message.retrievedCount }}</span>
+                      </span>
+                    }
+                    <span>
+                      <span class="k">cited</span>
+                      <span class="v" [class.none]="message.citations.length === 0">
+                        {{ message.citations.length }}
+                      </span>
+                    </span>
+                    @if (latencySeconds(message.latencyMs); as latency) {
+                      <span
+                        ><span class="k">took</span><span class="v">{{ latency }}s</span></span
+                      >
+                    }
+                    @if (formatCost(message.cost); as cost) {
+                      <span
+                        ><span class="k">cost</span><span class="v">{{ cost }}</span></span
+                      >
+                    }
+                  </div>
+                </div>
+              </details>
+            }
           </article>
         }
       }

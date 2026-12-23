@@ -14,10 +14,12 @@ import { ActivatedRoute, Router } from '@angular/router';
 
 import { AuthService } from '../../core/auth/auth.service';
 import { ChatService, type ChatDoneEvent } from '../../core/chat/chat.service';
+import { CitationPanelService } from '../../core/citations/citation-panel.service';
+import { chipLabel } from '../../core/citations/markers';
 import { ConversationsService } from '../../core/conversations/conversations.service';
-import { MarkdownPipe } from '../../core/markdown/markdown.pipe';
 import type { Citation, FeedbackRating } from '../../core/models';
 import { AnswerActionsComponent } from './answer-actions.component';
+import { AnswerProseDirective } from './answer-prose.directive';
 
 interface ThreadMessage {
   id: string;
@@ -34,6 +36,9 @@ interface ThreadMessage {
   // rerank, LLM call) before streaming anything, so there's a real gap —
   // often a second or more — with nothing to show yet.
   pending: boolean;
+  // True while the answer's words are still arriving: its citations come
+  // with the last event, so until then markers are drawn but not offered.
+  streaming?: boolean;
   // undefined while a freshly-streamed answer hasn't been rated yet in
   // this session; null/'up'/'down' once loaded from a saved conversation,
   // where the server has an actual answer (including "never rated").
@@ -49,7 +54,7 @@ const SUGGESTIONS = [
 
 @Component({
   selector: 'lorebase-chat-page',
-  imports: [FormsModule, MarkdownPipe, AnswerActionsComponent],
+  imports: [FormsModule, AnswerActionsComponent, AnswerProseDirective],
   templateUrl: './chat.page.html',
   styleUrl: './chat.page.css',
 })
@@ -61,15 +66,16 @@ export class ChatPage implements OnInit {
   private readonly router = inject(Router);
   private readonly destroyRef = inject(DestroyRef);
   private readonly threadRef = viewChild<ElementRef<HTMLElement>>('thread');
+  protected readonly citationPanel = inject(CitationPanelService);
 
   protected readonly messages = signal<ThreadMessage[]>([]);
   protected readonly sending = signal(false);
   protected readonly loading = signal(false);
   protected readonly loadError = signal<string | null>(null);
-  protected readonly expandedCitationId = signal<string | null>(null);
   /** Which margin note is highlighted while hovered. */
   protected readonly focusedCitationId = signal<string | null>(null);
   protected readonly suggestions = SUGGESTIONS;
+  protected readonly chipLabel = chipLabel;
   protected question = '';
 
   /** Drives the hero-vs-docked composer layout. Also false while a
@@ -121,7 +127,6 @@ export class ChatPage implements OnInit {
     this.conversationId = null;
     this.messages.set([]);
     this.loadError.set(null);
-    this.expandedCitationId.set(null);
     this.focusedCitationId.set(null);
   }
 
@@ -146,6 +151,7 @@ export class ChatPage implements OnInit {
         cost: message.cost === null ? null : Number(message.cost),
         retrievedCount: message.retrieved_count,
         pending: false,
+        streaming: false,
         feedbackRating: message.feedback?.rating ?? null,
         feedbackComment: message.feedback?.comment ?? '',
       }));
@@ -203,19 +209,18 @@ export class ChatPage implements OnInit {
     );
   }
 
-  protected toggleCitation(citationId: string): void {
-    const opening = this.expandedCitationId() !== citationId;
-    this.expandedCitationId.set(opening ? citationId : null);
-    // A passage opened at the foot of a long answer can still land below
-    // the fold; nudge it into view rather than leaving the reader to
-    // wonder whether the click did anything.
-    if (opening) {
-      requestAnimationFrame(() => {
-        this.threadRef()
-          ?.nativeElement.querySelector('.passage')
-          ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      });
-    }
+  /** A chip opens its citation's passage, or closes it if it's showing,
+   * whichever marker or chip opened it. */
+  protected openCitation(message: ThreadMessage, number: number, event: MouseEvent): void {
+    this.citationPanel.toggle(
+      {
+        messageId: message.id,
+        number,
+        citation: message.citations[number - 1],
+        trigger: event.currentTarget as HTMLElement,
+      },
+      { byCitation: true },
+    );
   }
 
   protected useSuggestion(suggestion: string): void {
@@ -276,6 +281,7 @@ export class ChatPage implements OnInit {
       content: '',
       citations: [],
       pending: true,
+      streaming: true,
     };
     this.messages.update((current) => [...current, assistantMessage]);
     this.inFlight = { conversationId, userMessage, assistantMessage };
@@ -297,6 +303,12 @@ export class ChatPage implements OnInit {
     } catch {
       this.appendDelta(assistantId, 'Something went wrong answering that.');
     } finally {
+      // A stream that broke off never got its final event.
+      this.messages.update((current) =>
+        current.map((message) =>
+          message.id === assistantId ? { ...message, streaming: false } : message,
+        ),
+      );
       this.sending.set(false);
       this.inFlight = null;
     }
@@ -345,6 +357,7 @@ export class ChatPage implements OnInit {
               cost: event.cost,
               retrievedCount: event.retrieved_count,
               pending: false,
+              streaming: false,
             }
           : message,
       ),
@@ -380,28 +393,6 @@ export class ChatPage implements OnInit {
       score: citation.score.toFixed(3),
     };
   }
-
-  /** The citation currently open in the reader, looked up across every
-   * message so the panel survives scrolling past its own answer. */
-  protected readonly expandedCitation = computed<Citation | null>(() => {
-    const id = this.expandedCitationId();
-    if (!id) return null;
-    for (const message of this.messages()) {
-      const found = message.citations.find((c) => c.id === id);
-      if (found) return found;
-    }
-    return null;
-  });
-
-  /** Its number within its own answer, matching the margin note. */
-  protected readonly expandedIndex = computed(() => {
-    const id = this.expandedCitationId();
-    for (const message of this.messages()) {
-      const index = message.citations.findIndex((c) => c.id === id);
-      if (index >= 0) return index + 1;
-    }
-    return null;
-  });
 
   /** Grows the composer with its content up to the CSS max-height, so a
    * long question stays readable while it is being written instead of
