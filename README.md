@@ -1,89 +1,70 @@
 # Lorebase
 
+Self-hosted RAG over your notes, PDFs and GitHub repos, with answers that cite the exact passage
+
 [![CI](https://github.com/murraco/lorebase/actions/workflows/ci.yml/badge.svg)](https://github.com/murraco/lorebase/actions/workflows/ci.yml)
 
-Self-hosted RAG for your own notes, PDFs, and GitHub repos — with citations
-you can verify. Ask a question in plain English (or Spanish) and get an
-answer that points back to the exact file and line it came from.
+Lorebase is a self-hosted RAG app. RAG (retrieval-augmented generation) means the app first searches your documents, then asks a language model to answer using only what it found. I built it in August 2026 to learn how these systems work end to end and how to measure them, directing Claude Code through the implementation.
 
 <p align="center">
-  <img src="docs/screenshots/chat-answer.png" alt="Lorebase answering a question with retrieved/cited counts, latency, cost, and clickable source chips" width="820">
+  <img src="docs/screenshots/answer-with-cited-passage.png" alt="The Lorebase chat with an answer to why it uses pgvector instead of a dedicated vector database: numbered citations inside the answer, three source chips under it, and the cited passage open in a panel on the right with the supporting sentences highlighted" width="820">
 </p>
+<p align="center"><sub>The answer text in this screenshot, citation markers included, was written by hand; the source chips, the renumbering of the citations and the highlighted sentences come from the app.</sub></p>
 
-Every citation is verified server-side before it's ever shown: the model
-returns structured tool-use output naming which `chunk_id`s it relied on,
-and any id that wasn't actually in the retrieved context is discarded before
-the answer is persisted. A citation is a guarantee, not a prompt request.
+## Features
 
-## Why it exists
+- Hybrid search: PostgreSQL full-text search and pgvector embeddings, merged by Reciprocal Rank Fusion and reranked by a cross-encoder.
+- Answers cite as they go: a number after each sentence, the same numbers as the source chips under the answer. The server drops any number the model was not given.
+- Select a number to open the cited passage with the sentences that back the claim highlighted: a side panel on a wide screen, a bottom sheet on a narrow one.
+- Sources: a local folder (`.md`, `.txt`, `.pdf`) or GitHub repositories (`.md`). A re-sync only touches what changed.
+- Under each answer, a collapsed "Details" row with what was retrieved and cited, how long it took and, when the `LLM_COST_PER_MILLION_*` prices are set, what it cost.
+- A Panel page with query volume, cost, latency p50 and p95, feedback, and the documents no answer has ever cited.
+- An MCP server, so Claude Code can search the same index ([setup](docs/mcp-server.md)).
+- An evaluation harness: a 30-question golden set scored with RAGAS, run with `manage.py evaluate` ([what I measured](#what-i-measured)).
+- A separate production Compose project with its own volumes, security headers, a per-user rate limit on chat, JSON logs, and backup and restore scripts ([docs/setup.md](docs/setup.md#running-in-production)).
 
-Lorebase is a learning project built to go deep on retrieval-augmented
-generation — hybrid search, reranking, agentic vs. direct retrieval,
-evaluation methodology, and exposing an LLM app as an MCP server — on top of
-a stack (Django, PostgreSQL, Celery, Angular) that was already familiar
-going in. The interesting parts are retrieval quality and correctness, not
-plumbing, so the plumbing is intentionally boring and the retrieval code is
-where the real decisions live.
+## Stack
 
-## What it does
-
-- **Three source types**: a local folder of Markdown/plain-text notes,
-  PDFs (parsed to Markdown and chunked through the exact same path as
-  notes — one chunker, not two), and GitHub repositories.
-- **Hybrid search**: PostgreSQL full-text search (lexical) and pgvector
-  cosine similarity (dense) fused with Reciprocal Rank Fusion, then
-  re-ranked by a cross-encoder before the top-k reaches the LLM.
-- **Verifiable citations**: structured tool-use output, validated against
-  the real retrieved context before anything is saved — see
-  [ADR 0004](docs/adr/0004-verified-citations-via-tool-use.md) for why this
-  matters more than prompting for citations.
-- **Streaming chat** over SSE from an async Django view, with per-message
-  latency/token/cost tracking and a feedback (👎/👍 + comment) loop.
-- **A dashboard** (chunk/doc counts, query volume, cost, latency p50/p95,
-  and a "notes never retrieved" signal for orphaned knowledge).
-- **An MCP server** (Streamable HTTP, bearer-token auth scoped to a
-  workspace membership) exposing the same retrieval to Claude Code / Claude
-  Desktop — see [`docs/mcp-server.md`](docs/mcp-server.md).
-- **A real evaluation harness**: RAGAS metrics plus a deterministic
-  hit-rate check against a 30-question golden set, used to make an actual
-  measured call between direct and agentic retrieval (below) instead of
-  guessing.
+Python 3.13, Django and DRF, Celery and Redis, PostgreSQL 17 with pgvector, local `intfloat/multilingual-e5-large` embeddings and a multilingual cross-encoder reranker (or Voyage AI), Claude, Angular 22 with a client generated from the OpenAPI schema, OpenTelemetry, RAGAS, Docker Compose and Nginx. Dependencies are listed in [`backend/pyproject.toml`](backend/pyproject.toml) and [`frontend/package.json`](frontend/package.json).
 
 ## Architecture
+
+A question becomes an answer in six steps:
+
+1. **Sources are cut into chunks.** Each note, PDF or repo file is converted to Markdown and split at its headings, so a chunk is one section with its title path, like *Deploys › Rollbacks*.
+2. **Every chunk is indexed twice.** Once by its words (PostgreSQL full-text search) and once by its meaning (an embedding vector in pgvector). Words catch exact names and error codes; meaning catches the same idea said differently.
+3. **A question searches both indexes.** A model call first rewrites it into a standalone search query, so a follow-up like "and the other one?" can use the earlier messages. The two ranked lists are merged with Reciprocal Rank Fusion, which only looks at positions, so two scores on different scales never have to be compared.
+4. **A reranker reads the best candidates.** A cross-encoder scores each question and chunk pair together and keeps the top five.
+5. **Claude answers from those five chunks only.** They reach it as numbered notes, and it writes the number in brackets after each sentence that uses one, through a tool call.
+6. **The server checks every citation.** A number that is not one of the five notes is removed before the answer is saved, and the rest are renumbered by retrieval rank. A citation therefore always points to text the model was really given, and the number in the answer matches the chip under it. The sentences highlighted in each passage are picked by word overlap with the claim, with no extra model call.
 
 ```mermaid
 flowchart TB
     subgraph SRC["Sources"]
-        local["Local folder (.md/.txt/.pdf)"]
-        gh["GitHub (.md)"]
+        local["Local folder<br>.md, .txt, .pdf"]
+        gh["GitHub repo<br>.md files"]
     end
 
-    subgraph ING["Ingestion"]
-        direction TB
-        parse["Parse to Markdown"]
-        chunk["Chunk by heading"]
-        parse --> chunk
-    end
+    parse["Parse to<br>Markdown"]
+    chunk["Chunk by<br>heading"]
+    parse --> chunk
 
-    store[("Chunk (pgvector embedding + FTS index)")]
+    store[("Chunk table<br>vector + FTS")]
 
     subgraph RET["HybridRetriever"]
         direction TB
-        lex["Lexical (Postgres FTS)"]
-        dense["Dense (pgvector cosine)"]
-        rrf["Reciprocal Rank Fusion"]
-        rerank["Cross-encoder rerank"]
+        lex["Lexical<br>Postgres FTS"]
+        dense["Dense<br>pgvector cosine"]
+        rrf["Reciprocal<br>rank fusion"]
+        rerank["Cross-encoder<br>rerank"]
         lex --> rrf
         dense --> rrf
         rrf --> rerank
     end
 
-    subgraph CHAT["Lorebase chat"]
-        direction TB
-        llm["LLM (structured tool-use)"]
-        verify["Validate citations against retrieved chunks"]
-        llm --> verify
-    end
+    llm["Lorebase chat<br>LLM, tool use"]
+    verify["Citation check<br>against chunks"]
+    llm --> verify
 
     local --> parse
     gh --> parse
@@ -91,216 +72,150 @@ flowchart TB
     store -->|indexed by| lex
     store -->|indexed by| dense
 
-    rerank -->|"wrapped in an LLM, citations checked"| llm
-    rerank -->|"same retrieval, no LLM in the loop"| mcp["MCP tool response"]
+    rerank -->|"wrapped in an LLM,<br>citations checked"| llm
+    rerank -->|"same retrieval,<br>no LLM in the loop"| mcp["MCP tool<br>response"]
 
     verify --> spa["Angular SPA"]
-    mcp --> claude["Claude Code / Desktop"]
+    mcp --> claude["Claude Code"]
 ```
 
-The same `HybridRetriever` feeds two different consumers: Lorebase's own
-chat wraps it in an LLM call with server-side citation validation, while
-the MCP server hands the raw retrieval results straight to an external
-agent — no LLM or validation layer of Lorebase's own in that path, since
-the calling agent is the one deciding what to do with the results.
-Sources, embedding providers, rerankers, and the LLM provider are all
-swappable behind small interfaces (`Connector`, `EmbeddingProvider`,
-`Retriever`, `LLMProvider`) — new implementations, not redesigns, are what
-it costs to add a fourth source type or switch vector databases.
+The same retriever feeds two consumers. Lorebase's own chat wraps it in an LLM call and checks the citations; the MCP server returns the raw results to an external agent, which decides what to do with them. Sources, embedding models, rerankers and the LLM sit behind small interfaces (`Connector`, `EmbeddingProvider`, `Reranker`, `Retriever`, `LLMProvider`), so a new source type or provider is a new class, not a redesign.
 
 ## Key design decisions
 
-Choices that weren't forced or obvious enough to skip past, written up as
-ADRs:
+Each one has its record in [`docs/adr`](docs/adr):
 
-- **[pgvector instead of a dedicated vector database](docs/adr/0001-pgvector-over-qdrant.md)**
-  — one database, transactionally consistent with everything else, at a
-  scale where a dedicated vector store buys nothing real.
-- **[PostgreSQL full-text search instead of OpenSearch](docs/adr/0002-postgres-fts-over-opensearch.md)**
-  — the lexical half of hybrid search was built as the real thing from the
-  first retrieval code written, not as a placeholder meant to be thrown
-  away.
-- **[Local filesystem storage instead of S3](docs/adr/0003-filesystem-storage-over-s3.md)**
-  — Django's own pluggable storage API, with the swap to S3-compatible
-  storage left as a config change, not a rewrite, if it's ever needed.
-- **[Server-verified citations via structured tool-use](docs/adr/0004-verified-citations-via-tool-use.md)**
-  — the model returns `chunk_id`s through a tool call, and any id that
-  wasn't genuinely in its retrieved context is dropped before anything is
-  persisted, so a citation is a guarantee, not a prompt request.
-- **[Direct retrieval over agentic retrieval](docs/adr/0005-direct-over-agentic-retrieval.md)**
-  — measured, not assumed: see the comparison below.
-- **[Reciprocal Rank Fusion over a weighted score fusion](docs/adr/0006-reciprocal-rank-fusion.md)**
-  — combines lexical and dense rankings by position, sidestepping the need
-  to normalize two incomparable score scales or tune weights.
-- **[Session-cookie auth instead of JWT/OAuth](docs/adr/0007-session-auth-over-jwt.md)**
-  — the SPA and API share one origin behind Nginx, so a session cookie
-  needs no refresh-token machinery; the MCP server, a genuinely separate
-  client, uses its own bearer API-key auth instead.
+- **[pgvector instead of a dedicated vector database](docs/adr/0001-pgvector-over-qdrant.md)**: one database, consistent with the rest of the data, at a scale where a separate vector store adds nothing.
+- **[PostgreSQL full-text search instead of OpenSearch](docs/adr/0002-postgres-fts-over-opensearch.md)**: the keyword half of hybrid search, built for real from the first version.
+- **[Local filesystem storage instead of S3](docs/adr/0003-filesystem-storage-over-s3.md)**: Django's storage API, so moving to S3-compatible storage is a settings change.
+- **[Citations checked by the server](docs/adr/0004-verified-citations-via-tool-use.md)**: the model cites with numbers in its text, and any number it was not given is dropped.
+- **[Direct retrieval over agentic retrieval](docs/adr/0005-direct-over-agentic-retrieval.md)**: one search per question, with the agentic loop kept in the code for comparison ([what I measured](#what-i-measured)).
+- **[Reciprocal Rank Fusion over weighted scores](docs/adr/0006-reciprocal-rank-fusion.md)**: merges the two rankings by position, with no scores to normalize or weights to tune.
+- **[Session cookies instead of JWT](docs/adr/0007-session-auth-over-jwt.md)**: the app and the API share one origin behind Nginx; the MCP server, a separate client, uses API keys.
 
-## Direct vs. agentic retrieval: a measured decision
+## What I measured
 
-The design originally sketched an LLM that decides what to search for
-(agentic retrieval, via tool use) as the default. Once the evaluation
-harness existed, both strategies ran against the same 30-question golden
-set and the same judge model:
+Should the app search once (direct), or let the model decide what to search, possibly several times (agentic)? `manage.py evaluate` runs a 30-question golden set through either path and scores the answers with RAGAS and a plain hit-rate check. The corpus is Lorebase's own README, ADRs and MCP guide: nine files that anyone with a checkout can load with `manage.py load_eval_corpus`. Latency and tokens are counted for the whole request in both paths, every model call and search included, and each report records the models, settings and document hashes it ran on.
 
-| Metric | Direct | Agentic |
-|---|---|---|
-| Hit-rate | 30/30 | 30/30 |
-| `context_precision` | 0.809 | 0.724 |
-| `context_recall` | 0.900 | 0.928 |
-| `faithfulness` | 0.950 | 0.930 |
-| `answer_relevancy` | 0.924 | 0.928 |
-| Avg. latency | 3.6s | 14.4s |
-| Avg. input tokens | 2,658 | 4,348 |
-
-**Direct retrieval is what's wired into the app.** No quality metric
-justified paying 4x the latency and ~40% more tokens for agentic retrieval
-on this corpus — the golden set is mostly single-fact questions that direct
-retrieval already answers correctly on the first try, so agentic never gets
-a chance to show its real advantage (recovering from an insufficient first
-search). The agentic code path is built, tested, and kept in the codebase
-for exactly that kind of multi-hop question, not deleted.
-
-## Screenshots
-
-<p align="center">
-  <img src="docs/screenshots/chat-empty.png" alt="Lorebase chat, empty state, with real sources and conversation history in the sidebar" width="820">
-</p>
-
-<p align="center">
-  <img src="docs/screenshots/panel.png" alt="Lorebase dashboard: document/chunk counts, query volume, feedback rate, latency percentiles, and never-retrieved notes" width="820">
-</p>
-
-## Stack
-
-- **Backend:** Django + DRF, Celery + Redis, PostgreSQL 17 with pgvector
-  (dense retrieval) and native full-text search (lexical retrieval).
-- **Embeddings & reranking:** swappable between Voyage AI and local models
-  (`intfloat/multilingual-e5-large`, a multilingual cross-encoder) via a
-  settings flag — no code change to switch.
-- **LLM:** Anthropic (Claude), behind an `LLMProvider` interface with a
-  deterministic fake implementation for tests.
-- **Frontend:** Angular (standalone components + signals), OpenAPI-generated
-  TypeScript client, SSE for streaming chat.
-- **Observability & eval:** OpenTelemetry tracing, Langfuse, RAGAS.
-- **Infra:** Docker Compose (separate dev/prod stacks), Nginx as the
-  same-origin reverse proxy.
+The numbers for this corpus are pending: the run calls a paid API and has not been made yet. [`docs/status.md`](docs/status.md#what-was-measured) has the method, the makeup of the questions and the commands to repeat it. The app uses direct retrieval; the agentic path stays in the code and is reachable only through the evaluation command.
 
 ## File structure
 
-```
+```text
 lorebase/
-│
-├── backend/           * Django project, managed with uv
-│   ├── config/        * settings/, urls, celery, asgi/wsgi, logging
-│   ├── core/          * User, Workspace, Membership, ApiKey, rate limiting
-│   ├── sources/       * Source, Document, connectors/ (local folder, GitHub)
-│   ├── ingestion/     * parsers/, chunking/, pipeline, Celery tasks
-│   ├── rag/           * embeddings/, retrieval/, llm/, chat/, evaluation/
-│   ├── analytics/     * Feedback, dashboard metrics
-│   ├── mcp_server/    * MCP tools: search_knowledge, get_document, list_sources
-│   └── tests/
-│
-├── frontend/          * Angular workspace (standalone components + signals)
+├── .github/               # CI workflow and Dependabot configuration
+├── backend/               # Django project, managed with uv
+│   ├── config/            # settings, urls, Celery, ASGI and WSGI, logging, telemetry
+│   ├── core/              # User, Workspace, Membership, ApiKey, auth, rate limiting
+│   ├── sources/           # Source, Document, connectors (local folder, GitHub), sync
+│   ├── ingestion/         # Chunk, parsers, chunking by heading, pipeline
+│   ├── rag/               # embeddings, reranking, retrieval, llm, chat, evaluation
+│   ├── analytics/         # Feedback and the Panel's metrics
+│   ├── mcp_server/        # MCP tools: search_knowledge, get_document, list_sources
+│   └── tests/             # One folder per app
+├── frontend/              # Angular app (standalone components and signals)
 │   └── src/app/
-│       ├── core/      * services: API client, auth, sources, chat, conversations
-│       └── features/  * pages: chat, corpus, panel, login, shell
-│
-├── infra/             * docker-compose.yml / .prod.yml, .env.example, backup/restore scripts
-├── docs/              * roadmap.md, ADRs, MCP setup, screenshots
-├── LICENSE            * MIT License
-└── README.md          * This file
+│       ├── core/          # API client, auth, chat, citations, sources, conversations
+│       └── features/      # Pages: chat, corpus, panel, login, shell
+├── infra/                 # Compose files (dev and prod), .env examples, backup and restore scripts
+├── docs/                  # status.md, setup.md, mcp-server.md, adr/, screenshots/
+├── CLAUDE.md              # Commands and conventions for Claude Code
+├── LICENSE                # MIT License
+└── README.md              # This file
 ```
 
-## Getting started (development)
+## Quick start
+
+You need Docker with Compose. An Anthropic API key is needed to ask questions; indexing works without one. Every command runs from the repository root.
+
+1. Clone and configure.
+
+   ```bash
+   git clone https://github.com/murraco/lorebase && cd lorebase
+   cp infra/.env.example infra/.env
+   ```
+
+   Open `infra/.env` and set `ANTHROPIC_API_KEY`. To index a folder of notes, also uncomment `LOREBASE_NOTES_DIR` and point it at an absolute path on your machine; it is mounted read-only into the backend and worker containers.
+
+2. Choose the first user: add these lines to `infra/.env`. They are read once, to create the first user and workspace; leave them as they are for a local try-out.
+
+   ```bash
+   LOREBASE_ADMIN_USERNAME=admin
+   LOREBASE_ADMIN_PASSWORD=change-me
+   LOREBASE_ADMIN_EMAIL=admin@example.com
+   LOREBASE_WORKSPACE_NAME=My notes
+   ```
+
+3. Start the stack.
+
+   ```bash
+   docker compose -f infra/docker-compose.yml up --build -d
+   ```
+
+   The first build takes a few minutes. The local embedding model downloads the first time you index, and the reranker on the first question (about 2.5 GB in total). Before it starts, the backend applies the migrations and creates the user and workspace from step 2.
+
+4. Open [http://localhost:8080](http://localhost:8080) and sign in with the username and password from step 2. Use **+** next to Sources to add a local folder or GitHub repositories, wait for the sync to finish, then ask a question.
+
+To run the bootstrap again by hand:
 
 ```bash
-cp infra/.env.example infra/.env    # fill in ANTHROPIC_API_KEY at minimum
-docker compose -f infra/docker-compose.yml up --build
+docker compose -f infra/docker-compose.yml exec backend python manage.py bootstrap_workspace
 ```
 
-Open [http://localhost:8080](http://localhost:8080) — Nginx serves the
-Angular app and proxies `/api` to the backend, so it's all one origin (the
-session cookie and CSRF just work). The API is also reachable directly at
-`http://localhost:8000` (Swagger UI at `/api/schema/swagger-ui/`).
+After editing `infra/.env`, run the `up -d` command again: `docker compose restart` does not re-read it. Every setting is documented in [`infra/.env.example`](infra/.env.example); [`docs/setup.md`](docs/setup.md) covers the main ones and running in production.
 
 ## Configuration
 
-Every variable Lorebase reads is documented in
-[`infra/.env.example`](infra/.env.example), copy-pasteable as a working
-config. The ones worth knowing about going in:
+Every variable is documented in [`infra/.env.example`](infra/.env.example), which works as a config when copied. The ones to know first:
 
 | Variable | Purpose | Default |
 |---|---|---|
-| `ANTHROPIC_API_KEY` | Required to answer questions. Not needed to index or search — only to generate an answer. | — |
-| `LOREBASE_NOTES_DIR` | Host folder bind-mounted into the container so the source picker can browse it. | unset — nothing to browse until set |
-| `GITHUB_TOKEN` | Personal access token for the GitHub connector. | unset — public repos still work, at GitHub's much lower unauthenticated rate limit |
-| `EMBEDDING_PROVIDER` / `RERANK_PROVIDER` | `local` (in-process models, no API key or rate limit) or `voyage` (Voyage AI's API). | `local` |
-| `VOYAGE_API_KEY` | Only needed if either provider above is set to `voyage`. | — |
-| `LLM_PROVIDER` / `LLM_MODEL` | Which LLM answers chat questions. | `anthropic` / `claude-haiku-4-5-...` |
-| `RETRIEVAL_STRATEGY` | `lexical`, `dense`, `hybrid`, or `hybrid_reranked` — mainly for comparing strategies, not something you need to change. | `hybrid_reranked` |
-| `CHAT_RATE_LIMIT_PER_MINUTE` | Per-user cap on the chat endpoint, the one that costs money. | `20` |
-| `MCP_SERVER_URL` | The URL a client (Claude Code/Desktop) reaches the MCP server at — not an internal Docker address. | `http://localhost:8001` |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_EXPORTER_OTLP_HEADERS` | Send traces to an OpenTelemetry backend (e.g. Langfuse Cloud). | unset — spans are created but never exported |
+| `ANTHROPIC_API_KEY` | Answers questions; not needed to index or search | none |
+| `LOREBASE_NOTES_DIR` | Host folder mounted read-only so the source picker can browse it | unset |
+| `GITHUB_TOKEN` | Raises the rate limit of the GitHub connector | unset (60 requests per hour) |
+| `EMBEDDING_PROVIDER`, `RERANK_PROVIDER` | `local` (in-process models) or `voyage` (Voyage AI) | `local` |
+| `LLM_MODEL` | The model that answers | `claude-haiku-4-5-20251001` |
+| `RETRIEVAL_STRATEGY` | `lexical`, `dense`, `hybrid` or `hybrid_reranked` | `hybrid_reranked` |
+| `CHAT_RATE_LIMIT_PER_MINUTE` | Per-user cap on the chat endpoint | `20` |
 
-## Usage
+[`docs/setup.md`](docs/setup.md) explains the rest, the first user, MCP and running in production.
 
-1. **Add a source.** Click **+** next to Sources in the sidebar, choose
-   *Local folder* (browse the mounted `LOREBASE_NOTES_DIR`) or *GitHub repo*
-   (`owner/name`, one or more), and watch it sync — parsing, chunking, and
-   embedding progress shows live.
-2. **Ask a question.** Every answer shows what was retrieved vs. cited,
-   latency, and cost, with clickable source chips that open the exact
-   passage a claim came from.
-3. **Give feedback.** 👍/👎 with an optional comment on any answer — it
-   feeds the Panel's feedback-rate stat and the "never retrieved" signal
-   for notes nothing ever surfaces.
-4. **Check the Panel** for document/chunk counts, query volume, latency
-   percentiles, and cost — real usage data, not configuration.
-5. **Connect Claude Code or Desktop over MCP** to query the same notes
-   from outside the app — see [`docs/mcp-server.md`](docs/mcp-server.md)
-   for generating an API key and configuring the client.
+## Testing
 
-## Running in production
+The backend tests need PostgreSQL with pgvector and Redis, which the dev Compose file provides. They run with Python 3.13 and [uv](https://docs.astral.sh/uv/):
 
 ```bash
-cp infra/.env.prod.example infra/.env.prod   # fill in real secrets
-docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.prod up --build -d
+cp infra/.env.example backend/.env
+docker compose -f infra/docker-compose.yml up -d db redis
+cd backend
+uv sync --locked
+make test                      # pytest, with coverage
+make lint                      # ruff check and mypy
+uv run ruff format --check .
 ```
 
-This is a separate, explicitly-namespaced Compose project (`lorebase-prod`,
-its own `pgdata_prod`/`redisdata_prod` volumes) so it can never collide with
-the dev stack even when both run on the same host. It bakes the app into
-the image (no source bind mounts), runs the backend under `uvicorn` with
-production security headers (HSTS, `SECURE_PROXY_SSL_HEADER`,
-`X-Content-Type-Options`), rate-limits the chat endpoint per user, and logs
-structured JSON.
-
-Back up and restore the database (pgvector embeddings included — `pg_dump`
-handles the `vector` type transparently) with:
+The frontend uses the Node version in [`frontend/.nvmrc`](frontend/.nvmrc):
 
 ```bash
-COMPOSE_FILE=docker-compose.prod.yml ENV_FILE=.env.prod infra/scripts/backup.sh
-COMPOSE_FILE=docker-compose.prod.yml ENV_FILE=.env.prod infra/scripts/restore.sh <dump-file>
+cd frontend
+npm ci
+npm test
+npm run lint
+npm run build
 ```
 
-## Documentation
+CI runs the same checks on every push to `main` and every pull request. The evaluation needs a migrated database, a first user and an Anthropic API key, and every answer it scores is a paid call; the full steps are in [`docs/status.md`](docs/status.md#what-was-measured). Start with two questions:
 
-- [`docs/roadmap.md`](docs/roadmap.md) — the living source of truth for
-  what's built, what's deliberately deferred as technical debt, and the
-  reasoning behind every non-obvious choice, stage by stage.
-- [`docs/mcp-server.md`](docs/mcp-server.md) — setting up and using the MCP
-  server.
-- [`docs/applied-ai-interview-prep.md`](docs/applied-ai-interview-prep.md) —
-  a consolidated study guide covering every RAG/LLM concept the project
-  touches, written for interview prep.
-- [`docs/adr/`](docs/adr) — architecture decision records.
+```bash
+cd backend
+uv run python manage.py load_eval_corpus
+uv run python manage.py evaluate --strategy direct --limit 2
+```
 
 ## Contribution
 
 - Report issues
-- Open pull request with improvements
+- Open a pull request with improvements
 - Spread the word
 
 ## License
@@ -309,6 +224,4 @@ Released under the [MIT License](LICENSE).
 
 ## Support
 
-If this project helped you, consider buying me a coffee ☕️
-
-[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/murraco)
+Questions or problems? [Open an issue](https://github.com/murraco/lorebase/issues).
