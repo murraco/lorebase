@@ -7,9 +7,8 @@ Self-hosted RAG over your notes, PDFs and GitHub repos, with answers that cite t
 Lorebase is a self-hosted RAG app. RAG (retrieval-augmented generation) means the app first searches your documents, then asks a language model to answer using only what it found. I built it in August 2026 to learn how these systems work end to end and how to measure them, directing Claude Code through the implementation.
 
 <p align="center">
-  <img src="docs/screenshots/answer-with-cited-passage.png" alt="The Lorebase chat with an answer to why it uses pgvector instead of a dedicated vector database: numbered citations inside the answer, three source chips under it, and the cited passage open in a panel on the right with the supporting sentences highlighted" width="820">
+  <img src="docs/screenshots/answer-with-cited-passage.png" alt="The Lorebase chat with an answer to why it uses pgvector instead of a dedicated vector database: numbered citations inside the answer, two source chips under it, and the cited passage open in a panel on the right with the supporting sentences highlighted" width="820">
 </p>
-<p align="center"><sub>The answer text in this screenshot, citation markers included, was written by hand; the source chips, the renumbering of the citations and the highlighted sentences come from the app.</sub></p>
 
 ## Features
 
