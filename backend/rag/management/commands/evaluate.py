@@ -2,13 +2,18 @@ import json
 from pathlib import Path
 from typing import Any
 
+from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
-from core.models import User, Workspace
+from core.models import User
 from rag.chat.agentic import ask_agentic
+from rag.chat.citations import strip_markers
 from rag.chat.service import ask_with_contexts
-from rag.evaluation.ragas_eval import build_sample, run_evaluation
+from rag.evaluation.corpus import resolve_workspace
+from rag.evaluation.ragas_eval import build_sample, judge_model, run_evaluation
 from rag.models import Conversation
+from rag.retrieval.factory import get_retriever
+from sources.models import Document
 
 GOLDEN_SET_PATH = Path(__file__).resolve().parents[2] / "evaluation" / "golden_set.json"
 
@@ -21,7 +26,10 @@ _NON_METRIC_COLUMNS = {"user_input", "retrieved_contexts", "response", "referenc
 
 
 class Command(BaseCommand):
-    help = "Run the golden set through the live RAG pipeline and score it with RAGAS."
+    help = (
+        "Run the golden set through the live RAG pipeline and score it with RAGAS. "
+        "Load the corpus it is written for first: manage.py load_eval_corpus."
+    )
 
     def add_arguments(self, parser: Any) -> None:
         parser.add_argument(
@@ -51,7 +59,7 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args: Any, **options: Any) -> None:
-        workspace = self._resolve_workspace(options["workspace"])
+        workspace = resolve_workspace(options["workspace"])
         user = User.objects.first()
         if user is None:
             raise CommandError("No user exists yet.")
@@ -67,6 +75,36 @@ class Command(BaseCommand):
         if options["limit"]:
             golden_set = golden_set[: options["limit"]]
 
+        corpus = {
+            path: content_hash
+            for path, content_hash in Document.objects.filter(
+                source__workspace=workspace, deleted=False
+            )
+            .order_by("path")
+            .values_list("path", "content_hash")
+        }
+        missing = sorted(
+            {path for item in golden_set for path in item["expected_document"]} - corpus.keys()
+        )
+        if missing:
+            # Without this a missing corpus would read as a retrieval hit rate of 0.
+            raise CommandError(
+                "These expected documents are not indexed in the workspace: "
+                f"{', '.join(missing)}. Load them with manage.py load_eval_corpus."
+            )
+
+        output = Path(options["output"]) if options["output"] else None
+        if output is not None:
+            # The report is written only after every paid answer and judge call,
+            # so its folder is made now and a path that cannot take it fails here.
+            if output.is_dir():
+                raise CommandError(f"--output must be a file path, not a folder: {output}")
+            output.parent.mkdir(parents=True, exist_ok=True)
+
+        # The first search loads the embedding model and the reranker, seconds
+        # that belong to starting the process, not to answering a question.
+        get_retriever().search("warm up", workspace_id=workspace.id, top_k=1)
+
         rows: list[dict[str, Any]] = []
         samples = []
         for i, item in enumerate(golden_set, start=1):
@@ -78,32 +116,35 @@ class Command(BaseCommand):
             conversation = Conversation.objects.create(workspace=workspace, user=user)
             try:
                 message, results = ask(conversation, item["question"])
-                # Document-level only, not expected_heading: real content is
-                # legitimately covered from more than one heading in the same
-                # document (a topic described both in its own section and
-                # retold as an interview story, a short section merged into
-                # its parent by the chunker, or the same heading landing on
-                # its Spanish translation) -- expected_heading stays in the
-                # golden set as human-readable provenance, not a strict gate.
-                hit = any(
-                    result.chunk.document.title in item["expected_document"] for result in results
-                )
+                # Document-level only, not by section: a topic is often covered
+                # from more than one heading of the same document, and the
+                # chunker merges short sections into their neighbours. A question
+                # that needs two documents only counts as a hit when both were
+                # retrieved.
+                retrieved_paths = {result.chunk.document.path for result in results}
+                hit = set(item["expected_document"]) <= retrieved_paths
                 samples.append(
                     build_sample(
                         question=item["question"],
                         retrieved_contexts=[result.chunk.content for result in results],
-                        response=message.content,
+                        # The judge reads prose: "[1]" markers are for the app's
+                        # citation chips, not part of the claim being scored.
+                        response=strip_markers(message.content),
                         reference=item["reference_answer"],
                     )
                 )
                 rows.append(
                     {
                         "question": item["question"],
+                        "kind": item.get("kind"),
                         "expected_document": item["expected_document"],
                         "retrieval_hit": hit,
                         # Not RAGAS's business, but exactly the cost signal
                         # agentic's variability makes worth tracking: quality
                         # gains only mean something next to what they cost.
+                        # Both are for the whole request: every model call,
+                        # retrieval and reranking included, the same for both
+                        # strategies.
                         "latency_ms": message.latency_ms,
                         "input_tokens": message.input_tokens,
                         "output_tokens": message.output_tokens,
@@ -137,10 +178,23 @@ class Command(BaseCommand):
         self.stdout.write(f"  avg_input_tokens: {avg_input_tokens:.0f}")
         self.stdout.write(f"  avg_output_tokens: {avg_output_tokens:.0f}")
 
-        if options["output"]:
+        if output is not None:
             report = {
                 "workspace": str(workspace.id),
                 "strategy": options["strategy"],
+                # What is needed to read the numbers and to repeat the run.
+                "answer_model": settings.LLM_MODEL,
+                "judge_model": judge_model(),
+                "retrieval_strategy": settings.RETRIEVAL_STRATEGY,
+                "embedding": _provider_and_model(
+                    settings.EMBEDDING_PROVIDER,
+                    settings.LOCAL_EMBEDDING_MODEL,
+                    settings.EMBEDDING_MODEL,
+                ),
+                "reranker": _provider_and_model(
+                    settings.RERANK_PROVIDER, settings.LOCAL_RERANK_MODEL, settings.RERANK_MODEL
+                ),
+                "corpus": [{"path": path, "sha256": digest} for path, digest in corpus.items()],
                 "golden_set_size": len(golden_set),
                 "retrieval_hit_rate": hit_count / len(rows),
                 "aggregate": {
@@ -151,19 +205,13 @@ class Command(BaseCommand):
                 },
                 "questions": rows,
             }
-            Path(options["output"]).write_text(json.dumps(report, indent=2))
-            self.stdout.write(f"Report written to {options['output']}")
+            output.write_text(json.dumps(report, indent=2))
+            self.stdout.write(f"Report written to {output}")
 
-    def _resolve_workspace(self, workspace_id: str | None) -> Workspace:
-        if workspace_id:
-            try:
-                return Workspace.objects.get(pk=workspace_id)
-            except Workspace.DoesNotExist as exc:
-                raise CommandError(f"No workspace with id {workspace_id}") from exc
 
-        workspaces = list(Workspace.objects.all()[:2])
-        if not workspaces:
-            raise CommandError("No workspace exists yet.")
-        if len(workspaces) > 1:
-            raise CommandError("Multiple workspaces exist — pass --workspace <id> to pick one.")
-        return workspaces[0]
+def _provider_and_model(provider: str, local_model: str, hosted_model: str) -> str:
+    if provider == "local":
+        return f"local: {local_model}"
+    if provider == "fake":
+        return "fake"
+    return f"{provider}: {hosted_model}"

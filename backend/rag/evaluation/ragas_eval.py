@@ -59,6 +59,10 @@ class _EmbeddingProviderAdapter(Embeddings):
         return get_embedding_provider().embed_query(text)
 
 
+def judge_model() -> str:
+    return str(settings.LLM_MODEL)
+
+
 @lru_cache
 def _build_llm() -> BaseRagasLLM:
     # Same provider (Anthropic) and model as the answer-generating LLM --
@@ -72,7 +76,7 @@ def _build_llm() -> BaseRagasLLM:
     # at runtime (default=None per ChatAnthropic.model_fields) -- passed
     # explicitly as their real default, not a workaround.
     chat_model = ChatAnthropic(
-        model_name=settings.LLM_MODEL,
+        model_name=judge_model(),
         api_key=settings.ANTHROPIC_API_KEY,
         timeout=None,
         stop=None,
@@ -86,7 +90,7 @@ def _build_embeddings() -> BaseRagasEmbeddings:
 
 
 def build_metrics() -> list[Metric]:
-    """The four RAGAS metrics explained in docs/applied-ai-interview-prep.md:
+    """The four RAGAS metrics:
     context precision and context recall each judge retrieval (noise vs. gaps),
     faithfulness and answer relevancy each judge generation (grounded vs.
     hallucinated, on-topic vs. not) -- four separate signals precisely so
