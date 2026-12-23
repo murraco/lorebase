@@ -248,3 +248,6 @@ infra/backups/
 .env.*
 !.env.example
 !.env.prod.example
+
+# Personal agent instructions (the project ones are in CLAUDE.md)
+CLAUDE.local.md
