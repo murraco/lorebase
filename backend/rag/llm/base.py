@@ -63,8 +63,8 @@ class LLMProvider(ABC):
     aren't independent needs here, they're the same call. See
     AnthropicProvider.stream_tool for how the two combine.
 
-    stream_tools (plural) is the third, added for agentic retrieval
-    (Etapa 16 Task 6): stream_tool forces one specific tool, which is
+    stream_tools (plural) is the third, added for agentic retrieval:
+    stream_tool forces one specific tool, which is
     exactly wrong for letting the model choose between searching again
     and answering. It offers every given tool and returns whichever one
     the model picked — a single turn. The loop itself (executing a
@@ -83,8 +83,8 @@ class LLMProvider(ABC):
     ) -> ToolCallResult:
         """Forces a structured response via a single named tool, over the
         provider's real streaming connection. Resolves once the tool call
-        is complete — citations can only be checked against a *complete*
-        cited_chunk_ids list, so there is nothing valid to relay to an
+        is complete — citation markers can only be checked against a
+        *complete* answer, so there is nothing valid to relay to an
         actual HTTP client before this returns.
         """
 

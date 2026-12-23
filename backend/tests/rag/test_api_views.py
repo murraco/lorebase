@@ -140,7 +140,7 @@ def test_chat_stream_persists_and_returns_a_validated_citation() -> None:
 
     fake_llm = get_llm_provider()
     fake_llm.next_tool_result = ToolCallResult(
-        output={"answer": "the answer", "cited_chunk_ids": [str(chunk.id)]},
+        output={"answer": "The answer.[1]"},
         input_tokens=10,
         output_tokens=5,
     )
@@ -179,7 +179,7 @@ def test_chat_stream_is_rate_limited_per_user() -> None:
 
     fake_llm = get_llm_provider()
     fake_llm.next_tool_result = ToolCallResult(
-        output={"answer": "the answer", "cited_chunk_ids": []}, input_tokens=1, output_tokens=1
+        output={"answer": "the answer"}, input_tokens=1, output_tokens=1
     )
 
     client = _authed_client(membership.user)

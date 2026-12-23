@@ -32,6 +32,13 @@ class CitationSerializer(serializers.ModelSerializer):
     # actually points to without a separate request or a dedicated Chunk
     # read endpoint that nothing else needs yet.
     content = serializers.CharField(source="chunk.content", read_only=True)
+    # [start, end) offsets into `content`, in code points, of the sentences
+    # that back the claims citing this passage: what the passage view
+    # highlights.
+    highlights = serializers.ListField(
+        child=serializers.ListField(child=serializers.IntegerField(), min_length=2, max_length=2),
+        read_only=True,
+    )
 
     class Meta:
         model = Citation
@@ -46,6 +53,7 @@ class CitationSerializer(serializers.ModelSerializer):
             "start_line",
             "end_line",
             "content",
+            "highlights",
         ]
 
 

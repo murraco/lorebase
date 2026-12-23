@@ -31,7 +31,9 @@ def test_first_message_still_gets_rewritten_for_date_normalization() -> None:
 
     result = rewrite_query(conversation, "What did I do on July 21st 2025?")
 
-    assert result == "What did I do on July 21st 2025 (2025-07-21)?"
+    assert result.text == "What did I do on July 21st 2025 (2025-07-21)?"
+    # The caller counts this call in the turn's tokens and cost.
+    assert (result.input_tokens, result.output_tokens) == (10, 5)
     assert len(fake_llm.calls) == 1
     assert fake_llm.calls[0].messages[0]["role"] == "user"
     assert "(no previous messages)" in fake_llm.calls[0].messages[0]["content"]
@@ -56,7 +58,7 @@ def test_follow_up_message_gets_rewritten_using_history() -> None:
 
     result = rewrite_query(conversation, "what about the k constant?")
 
-    assert result == "What is the k constant in Reciprocal Rank Fusion?"
+    assert result.text == "What is the k constant in Reciprocal Rank Fusion?"
     assert len(fake_llm.calls) == 1
     call = fake_llm.calls[0]
     assert call.kind == "chat"

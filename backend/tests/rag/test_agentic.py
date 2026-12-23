@@ -1,3 +1,4 @@
+import time
 from unittest.mock import patch
 
 import pytest
@@ -27,10 +28,10 @@ class _StubRetriever:
         return self._results_by_query.get(query, [])
 
 
-def _answer_step(*, answer: str, cited_chunk_ids: list[str]) -> AgentStepResult:
+def _answer_step(*, answer: str) -> AgentStepResult:
     return AgentStepResult(
         tool_name=ANSWER_TOOL.name,
-        tool_input={"answer": answer, "cited_chunk_ids": cited_chunk_ids},
+        tool_input={"answer": answer},
         tool_use_id="tool_use_answer",
         raw_assistant_content=[{"type": "tool_use", "name": ANSWER_TOOL.name}],
         input_tokens=50,
@@ -65,13 +66,13 @@ def test_ask_agentic_searches_once_then_answers() -> None:
     fake_llm = get_llm_provider()
     fake_llm.next_agent_steps = [
         _search_step(query="hybrid search"),
-        _answer_step(answer="It combines BM25 with embeddings.", cited_chunk_ids=[str(chunk.id)]),
+        _answer_step(answer="It combines BM25 with embeddings.[1]"),
     ]
 
     with patch("rag.chat.agentic.get_retriever", return_value=retriever):
         message, results = ask_agentic(conversation, "How does hybrid search work?")
 
-    assert message.content == "It combines BM25 with embeddings."
+    assert message.content == "It combines BM25 with embeddings.[1]"
     assert message.citations.count() == 1
     assert [r.chunk.id for r in results] == [chunk.id]
     # Tokens summed across both LLM turns (search decision + answer), not
@@ -83,27 +84,26 @@ def test_ask_agentic_searches_once_then_answers() -> None:
 def test_ask_agentic_supports_more_than_one_search() -> None:
     conversation = ConversationFactory()
     document = DocumentFactory(source__workspace=conversation.workspace)
-    first_chunk = ChunkFactory(document=document, content="ACH settles asynchronously.")
+    first_chunk = ChunkFactory(document=document, content="Indexing runs in a worker.")
     second_chunk = ChunkFactory(document=document, content="The rollout used a per-user cohort.")
     retriever = _StubRetriever(
         {
-            "ACH migration": [RetrievalResult(chunk=first_chunk, score=0.8)],
-            "ACH rollout safety": [RetrievalResult(chunk=second_chunk, score=0.85)],
+            "index migration": [RetrievalResult(chunk=first_chunk, score=0.8)],
+            "index rollout safety": [RetrievalResult(chunk=second_chunk, score=0.85)],
         }
     )
 
     fake_llm = get_llm_provider()
     fake_llm.next_agent_steps = [
-        _search_step(query="ACH migration", tool_use_id="t1"),
-        _search_step(query="ACH rollout safety", tool_use_id="t2"),
+        _search_step(query="index migration", tool_use_id="t1"),
+        _search_step(query="index rollout safety", tool_use_id="t2"),
         _answer_step(
-            answer="It rolled out safely via a per-user cohort.",
-            cited_chunk_ids=[str(first_chunk.id), str(second_chunk.id)],
+            answer="Indexing runs in a worker.[1] It rolled out via a per-user cohort.[2]"
         ),
     ]
 
     with patch("rag.chat.agentic.get_retriever", return_value=retriever):
-        message, results = ask_agentic(conversation, "How did the ACH migration roll out safely?")
+        message, results = ask_agentic(conversation, "How did the index migration roll out safely?")
 
     assert {r.chunk.id for r in results} == {first_chunk.id, second_chunk.id}
     assert message.citations.count() == 2
@@ -129,7 +129,7 @@ def test_ask_agentic_deduplicates_a_chunk_found_by_more_than_one_search() -> Non
     fake_llm.next_agent_steps = [
         _search_step(query="first angle", tool_use_id="t1"),
         _search_step(query="second angle", tool_use_id="t2"),
-        _answer_step(answer="An answer.", cited_chunk_ids=[str(chunk.id)]),
+        _answer_step(answer="An answer.[1]"),
     ]
 
     with patch("rag.chat.agentic.get_retriever", return_value=retriever):
@@ -148,13 +148,58 @@ def test_ask_agentic_drops_a_citation_for_a_chunk_never_actually_retrieved() -> 
     fake_llm = get_llm_provider()
     fake_llm.next_agent_steps = [
         _search_step(query="q"),
-        _answer_step(answer="An answer.", cited_chunk_ids=[str(chunk.id), "not-a-real-chunk-id"]),
+        _answer_step(answer="An answer.[1] Something never retrieved.[7]"),
     ]
 
     with patch("rag.chat.agentic.get_retriever", return_value=retriever):
         message, _results = ask_agentic(conversation, "A question.")
 
     assert [c.chunk_id for c in message.citations.all()] == [chunk.id]
+    assert message.content == "An answer.[1] Something never retrieved."
+
+
+def test_ask_agentic_keeps_a_note_number_across_searches() -> None:
+    conversation = ConversationFactory()
+    document = DocumentFactory(source__workspace=conversation.workspace, path="notes/a.md")
+    first, shared, last = (
+        ChunkFactory(document=document, content=f"Note {name}.")
+        for name in ("first", "shared", "last")
+    )
+    retriever = _StubRetriever(
+        {
+            "one": [
+                RetrievalResult(chunk=first, score=0.9),
+                RetrievalResult(chunk=shared, score=0.8),
+            ],
+            "two": [
+                RetrievalResult(chunk=shared, score=0.9),
+                RetrievalResult(chunk=last, score=0.7),
+            ],
+        }
+    )
+
+    fake_llm = get_llm_provider()
+    fake_llm.next_agent_steps = [
+        _search_step(query="one", tool_use_id="t1"),
+        _search_step(query="two", tool_use_id="t2"),
+        _answer_step(answer="Only the last note matters.[3]"),
+    ]
+
+    with patch("rag.chat.agentic.get_retriever", return_value=retriever):
+        message, _results = ask_agentic(conversation, "A question.")
+
+    tool_results = [
+        block["content"]
+        for turn in fake_llm.calls[-1].messages
+        if isinstance(turn["content"], list)
+        for block in turn["content"]
+        if block.get("type") == "tool_result"
+    ]
+    assert tool_results[1].startswith("[2] (from notes/a.md)\nNote shared.")
+    assert "[3] (from notes/a.md)\nNote last." in tool_results[1]
+    citation = message.citations.get()
+    assert (citation.chunk_id, citation.rank) == (last.id, 3)
+    assert message.content == "Only the last note matters.[1]"
 
 
 def test_ask_agentic_forces_an_answer_after_max_iterations() -> None:
@@ -169,7 +214,7 @@ def test_ask_agentic_forces_an_answer_after_max_iterations() -> None:
     # final answer instead of the turn ending with no Message content.
     fake_llm.next_agent_steps = [_search_step(query="q", tool_use_id=f"t{i}") for i in range(5)]
     fake_llm.next_tool_result = ToolCallResult(
-        output={"answer": "Forced answer.", "cited_chunk_ids": [str(chunk.id)]},
+        output={"answer": "Forced answer.[1]"},
         input_tokens=40,
         output_tokens=8,
     )
@@ -179,7 +224,7 @@ def test_ask_agentic_forces_an_answer_after_max_iterations() -> None:
             conversation, "A question the model won't stop searching for."
         )
 
-    assert message.content == "Forced answer."
+    assert message.content == "Forced answer.[1]"
     assert message.citations.count() == 1
 
 
@@ -192,10 +237,34 @@ def test_ask_agentic_persists_the_user_message_too() -> None:
     fake_llm = get_llm_provider()
     fake_llm.next_agent_steps = [
         _search_step(query="q"),
-        _answer_step(answer="An answer.", cited_chunk_ids=[]),
+        _answer_step(answer="An answer."),
     ]
 
     with patch("rag.chat.agentic.get_retriever", return_value=retriever):
         ask_agentic(conversation, "A question.")
 
     assert conversation.messages.filter(role=Message.Role.USER, content="A question.").exists()
+
+
+def test_ask_agentic_latency_covers_every_search_of_the_loop() -> None:
+    """Same yardstick as the direct path: the whole turn, searches included."""
+    conversation = ConversationFactory()
+    document = DocumentFactory(source__workspace=conversation.workspace)
+    chunk = ChunkFactory(document=document)
+
+    class _SlowRetriever:
+        def search(self, query, *, workspace_id, top_k=10, filters=None):
+            time.sleep(0.05)
+            return [RetrievalResult(chunk=chunk, score=0.5)]
+
+    fake_llm = get_llm_provider()
+    fake_llm.next_agent_steps = [
+        _search_step(query="one", tool_use_id="t1"),
+        _search_step(query="two", tool_use_id="t2"),
+        _answer_step(answer="An answer."),
+    ]
+
+    with patch("rag.chat.agentic.get_retriever", return_value=_SlowRetriever()):
+        message, _results = ask_agentic(conversation, "A question.")
+
+    assert message.latency_ms >= 100

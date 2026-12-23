@@ -66,6 +66,11 @@ class Citation(BaseModel):
     # a ts_rank value live on different scales — so it is provenance to
     # show, never a number to threshold on.
     score = models.FloatField(null=True, blank=True)
+    # [start, end) character ranges of chunk.content holding the sentences
+    # that back the claims citing it, chosen on the server (see
+    # rag/chat/citations.py). Empty for answers saved before inline
+    # citations existed.
+    highlights = models.JSONField(default=list, blank=True)
 
     class Meta:
         ordering = ["rank"]

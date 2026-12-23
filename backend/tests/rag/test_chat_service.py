@@ -1,11 +1,13 @@
+import time
 from unittest.mock import patch
 
 import pytest
 
 from ingestion.factories import ChunkFactory
+from rag.chat.rewriting import RewrittenQuery
 from rag.chat.service import ask, ask_with_contexts
 from rag.factories import ConversationFactory
-from rag.llm.base import ToolCallResult
+from rag.llm.base import ChatResult, ToolCallResult
 from rag.llm.factory import get_llm_provider
 from rag.models import Citation, Message
 from rag.retrieval.base import RetrievalResult
@@ -47,14 +49,14 @@ def test_ask_persists_both_the_user_and_assistant_messages() -> None:
         conversation,
         "How does hybrid search work?",
         [RetrievalResult(chunk=chunk, score=1.0)],
-        {"answer": "It combines BM25 with dense retrieval.", "cited_chunk_ids": [str(chunk.id)]},
+        {"answer": "It combines BM25 with dense retrieval.[1]"},
     )
 
     assert conversation.messages.count() == 2
     user_message = conversation.messages.get(role=Message.Role.USER)
     assert user_message.content == "How does hybrid search work?"
     assert message.role == Message.Role.ASSISTANT
-    assert message.content == "It combines BM25 with dense retrieval."
+    assert message.content == "It combines BM25 with dense retrieval.[1]"
 
 
 def test_ask_with_contexts_returns_the_retrieval_results_alongside_the_message() -> None:
@@ -65,7 +67,7 @@ def test_ask_with_contexts_returns_the_retrieval_results_alongside_the_message()
 
     fake_llm = get_llm_provider()
     fake_llm.next_tool_result = ToolCallResult(
-        output={"answer": "It combines BM25 with dense retrieval.", "cited_chunk_ids": []},
+        output={"answer": "It combines BM25 with dense retrieval."},
         input_tokens=100,
         output_tokens=20,
     )
@@ -87,57 +89,93 @@ def test_valid_citation_is_persisted() -> None:
         conversation,
         "question",
         [RetrievalResult(chunk=chunk, score=1.0)],
-        {"answer": "An answer.", "cited_chunk_ids": [str(chunk.id)]},
+        {"answer": "An answer.[1]"},
     )
 
     assert Citation.objects.filter(message=message, chunk=chunk).exists()
 
 
 def test_hallucinated_citation_is_never_persisted() -> None:
-    """The core guarantee of citation validation: a chunk_id the model claims but
-    that wasn't part of the context it was actually given never becomes a
-    Citation row — not flagged, not stored anywhere, simply absent.
+    """The core guarantee of citation validation: a note number the model
+    cites but that wasn't part of the context it was actually given never
+    becomes a Citation row, and its marker leaves the answer text too.
     """
     conversation = ConversationFactory()
     document = DocumentFactory(source__workspace=conversation.workspace)
     real_chunk = ChunkFactory(document=document, content="The only chunk actually retrieved.")
-    fabricated_id = "00000000-0000-0000-0000-000000000000"
 
     message = _ask_with_stubbed_retrieval(
         conversation,
         "question",
         [RetrievalResult(chunk=real_chunk, score=1.0)],
-        {
-            "answer": "An answer citing something that was never provided.",
-            "cited_chunk_ids": [str(real_chunk.id), fabricated_id],
-        },
+        {"answer": "A real claim.[1] A claim about a note never provided.[2]"},
     )
 
     citations = list(message.citations.all())
     assert len(citations) == 1
     assert citations[0].chunk_id == real_chunk.id
-    assert not Citation.objects.filter(chunk_id=fabricated_id).exists()
+    assert message.content == "A real claim.[1] A claim about a note never provided."
 
 
-def test_records_latency_tokens_and_cost(settings) -> None:
+def test_records_latency_tokens_and_cost_of_the_whole_turn(settings) -> None:
     settings.LLM_COST_PER_MILLION_INPUT_TOKENS_USD = 1.0
     settings.LLM_COST_PER_MILLION_OUTPUT_TOKENS_USD = 5.0
     conversation = ConversationFactory()
     document = DocumentFactory(source__workspace=conversation.workspace)
     chunk = ChunkFactory(document=document, content="Some content.")
+    get_llm_provider().next_chat_result = ChatResult(
+        text="rewritten", input_tokens=40, output_tokens=10
+    )
 
     message = _ask_with_stubbed_retrieval(
         conversation,
         "question",
         [RetrievalResult(chunk=chunk, score=1.0)],
-        {"answer": "answer", "cited_chunk_ids": []},
+        {"answer": "answer"},
     )
 
     assert message.latency_ms is not None
-    assert message.input_tokens == 100
-    assert message.output_tokens == 20
-    # 100 * $1/M + 20 * $5/M = 0.0001 + 0.0001 = 0.0002
-    assert float(message.cost) == pytest.approx(0.0002)
+    # The rewrite call (40 in, 10 out) and the answer call (100 in, 20 out).
+    assert message.input_tokens == 40 + 100
+    assert message.output_tokens == 10 + 20
+    # 140 * $1/M + 30 * $5/M = 0.00014 + 0.00015 = 0.00029
+    assert float(message.cost) == pytest.approx(0.00029)
+
+
+class _SlowRetriever(_StubRetriever):
+    def search(self, query, *, workspace_id, top_k=10, filters=None):
+        time.sleep(0.05)
+        return super().search(query, workspace_id=workspace_id, top_k=top_k, filters=filters)
+
+
+def _slow_rewrite(conversation, question):
+    time.sleep(0.05)
+    return RewrittenQuery(text=question, input_tokens=0, output_tokens=0)
+
+
+def test_latency_covers_the_rewrite_and_the_retrieval_not_only_the_answer_call() -> None:
+    """The fake answer call returns instantly, so anything above 100 ms
+    comes from the other two steps. Latency used to time the answer call
+    alone, which made the direct path look faster than it is next to the
+    agentic path, whose timer already spanned its whole loop.
+    """
+    conversation = ConversationFactory()
+    document = DocumentFactory(source__workspace=conversation.workspace)
+    chunk = ChunkFactory(document=document, content="Some content.")
+    get_llm_provider().next_tool_result = ToolCallResult(
+        output={"answer": "answer"}, input_tokens=1, output_tokens=1
+    )
+
+    with (
+        patch("rag.chat.service.rewrite_query", _slow_rewrite),
+        patch(
+            "rag.chat.service.get_retriever",
+            return_value=_SlowRetriever([RetrievalResult(chunk=chunk, score=1.0)]),
+        ),
+    ):
+        message = ask(conversation, "question")
+
+    assert message.latency_ms >= 100
 
 
 def test_works_with_no_retrieval_results() -> None:
@@ -147,7 +185,7 @@ def test_works_with_no_retrieval_results() -> None:
         conversation,
         "question with nothing relevant indexed",
         [],
-        {"answer": "I don't have notes about that.", "cited_chunk_ids": []},
+        {"answer": "I don't have notes about that.[1]"},
     )
 
     assert message.content == "I don't have notes about that."
@@ -157,9 +195,7 @@ def test_works_with_no_retrieval_results() -> None:
 def test_titles_the_conversation_after_its_first_question() -> None:
     conversation = ConversationFactory(title="")
 
-    _ask_with_stubbed_retrieval(
-        conversation, "What did I do in July?", [], {"answer": "a", "cited_chunk_ids": []}
-    )
+    _ask_with_stubbed_retrieval(conversation, "What did I do in July?", [], {"answer": "a"})
 
     conversation.refresh_from_db()
     assert conversation.title == "What did I do in July?"
@@ -168,12 +204,8 @@ def test_titles_the_conversation_after_its_first_question() -> None:
 def test_does_not_retitle_the_conversation_on_later_questions() -> None:
     conversation = ConversationFactory(title="")
 
-    _ask_with_stubbed_retrieval(
-        conversation, "First question", [], {"answer": "a", "cited_chunk_ids": []}
-    )
-    _ask_with_stubbed_retrieval(
-        conversation, "Second question", [], {"answer": "b", "cited_chunk_ids": []}
-    )
+    _ask_with_stubbed_retrieval(conversation, "First question", [], {"answer": "a"})
+    _ask_with_stubbed_retrieval(conversation, "Second question", [], {"answer": "b"})
 
     conversation.refresh_from_db()
     assert conversation.title == "First question"
@@ -183,7 +215,7 @@ def test_truncates_a_long_first_question_into_the_title() -> None:
     conversation = ConversationFactory(title="")
     question = "word " * 40
 
-    _ask_with_stubbed_retrieval(conversation, question, [], {"answer": "a", "cited_chunk_ids": []})
+    _ask_with_stubbed_retrieval(conversation, question, [], {"answer": "a"})
 
     conversation.refresh_from_db()
     assert len(conversation.title) <= 60
@@ -206,11 +238,11 @@ def test_citations_record_their_retrieval_rank_and_score() -> None:
         conversation,
         "q",
         results,
-        {"answer": "a", "cited_chunk_ids": [str(second.id), str(top.id)]},
+        {"answer": "From the second.[2] From the top one.[1]"},
     )
 
     citations = list(message.citations.all())
-    # Ordered by retrieval position, not by the order the model listed
+    # Ordered by retrieval position, not by the order the model cited
     # them — the model cited the second chunk first here.
     assert [c.chunk_id for c in citations] == [top.id, second.id]
     assert [c.rank for c in citations] == [1, 2]
@@ -228,9 +260,58 @@ def test_citation_rank_reflects_position_in_the_full_context() -> None:
     chunks = [ChunkFactory(document=document, content=f"c{i}") for i in range(3)]
     results = [RetrievalResult(chunk=c, score=1.0 - i / 10) for i, c in enumerate(chunks)]
 
-    message = _ask_with_stubbed_retrieval(
-        conversation, "q", results, {"answer": "a", "cited_chunk_ids": [str(chunks[2].id)]}
-    )
+    message = _ask_with_stubbed_retrieval(conversation, "q", results, {"answer": "Only this.[3]"})
 
     citation = message.citations.get()
     assert citation.rank == 3
+    # The reader sees it as the answer's first source, whatever its rank.
+    assert message.content == "Only this.[1]"
+
+
+def test_markers_are_renumbered_in_retrieval_order() -> None:
+    conversation = ConversationFactory()
+    document = DocumentFactory(source__workspace=conversation.workspace)
+    chunks = [ChunkFactory(document=document, content=f"c{i}") for i in range(4)]
+    results = [RetrievalResult(chunk=c, score=1.0 - i / 10) for i, c in enumerate(chunks)]
+
+    message = _ask_with_stubbed_retrieval(
+        conversation, "q", results, {"answer": "First claim. [4] Second claim [2][4]."}
+    )
+
+    assert message.content == "First claim.[2] Second claim[1][2]."
+    assert [c.rank for c in message.citations.all()] == [2, 4]
+
+
+def test_the_prompt_numbers_the_notes_the_markers_refer_to() -> None:
+    conversation = ConversationFactory()
+    document = DocumentFactory(source__workspace=conversation.workspace, path="notes/a.md")
+    chunks = [ChunkFactory(document=document, content=f"Content {i}.") for i in range(2)]
+    results = [RetrievalResult(chunk=c, score=1.0) for c in chunks]
+
+    _ask_with_stubbed_retrieval(conversation, "q", results, {"answer": "a"})
+
+    prompt = get_llm_provider().calls[-1].messages[0]["content"]
+    assert "[1] (from notes/a.md)\nContent 0." in prompt
+    assert "[2] (from notes/a.md)\nContent 1." in prompt
+
+
+def test_citations_keep_the_sentences_that_back_their_claims() -> None:
+    conversation = ConversationFactory()
+    document = DocumentFactory(source__workspace=conversation.workspace)
+    content = (
+        "Retrieval runs in Postgres. Embeddings live next to the text, so one "
+        "transaction writes both."
+    )
+    chunk = ChunkFactory(document=document, content=content)
+
+    message = _ask_with_stubbed_retrieval(
+        conversation,
+        "q",
+        [RetrievalResult(chunk=chunk, score=1.0)],
+        {"answer": "One transaction writes the text and its embeddings.[1]"},
+    )
+
+    [(start, end)] = message.citations.get().highlights
+    assert content[start:end] == (
+        "Embeddings live next to the text, so one transaction writes both."
+    )

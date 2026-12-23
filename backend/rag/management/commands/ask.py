@@ -32,10 +32,12 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS(message.content))
         self.stdout.write("")
         self.stdout.write(f"conversation: {conversation.id}")
-        for citation in message.citations.select_related("chunk__document"):
+        # Numbered like the [n] markers in the answer above.
+        citations = message.citations.select_related("chunk__document")
+        for number, citation in enumerate(citations, start=1):
             chunk = citation.chunk
             self.stdout.write(
-                f"  - {chunk.document.path} (lines {chunk.start_line}-{chunk.end_line})"
+                f"  [{number}] {chunk.document.path} (lines {chunk.start_line}-{chunk.end_line})"
             )
 
     def _resolve_conversation(
