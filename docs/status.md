@@ -47,7 +47,7 @@ What Lorebase does today, what was measured and how, what it does not do yet, an
 - `manage.py bootstrap_workspace` creates the first user, workspace and membership from four variables in `infra/.env`, and the backend container runs it right after applying the migrations, on every start.
 - A separate production Compose project (`infra/docker-compose.prod.yml`, own volumes), production settings with HTTPS redirect, HSTS and JSON logs, and backup and restore scripts (`infra/scripts/`).
 - Backend tests live under `backend/tests`, one folder per app; frontend specs sit next to the pages and services they cover.
-- CI (`.github/workflows/ci.yml`) runs `ruff check`, `ruff format --check`, `mypy` and `pytest` for the backend, and lint, test and build for the frontend. Dependabot checks monthly and groups minor and patch updates into one pull request per ecosystem; each major update gets its own.
+- CI (`.github/workflows/ci.yml`) runs `ruff check`, `ruff format --check`, `mypy` and `pytest` for the backend, and lint, test and build for the frontend. Dependabot opens pull requests only to fix security alerts; scheduled version updates are off.
 
 ## What was measured
 

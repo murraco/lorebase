@@ -116,7 +116,7 @@ The app keeps direct retrieval, which costs the same on every question and says 
 
 ```text
 lorebase/
-├── .github/               # CI workflow and Dependabot configuration
+├── .github/               # CI workflow
 ├── backend/               # Django project, managed with uv
 │   ├── config/            # settings, urls, Celery, ASGI and WSGI, logging, telemetry
 │   ├── core/              # User, Workspace, Membership, ApiKey, auth, rate limiting
